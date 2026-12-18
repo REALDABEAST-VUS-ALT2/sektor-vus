@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script>if(new URLSearchParams(location.search).get('embed')==='computer')document.documentElement.dataset.embed='computer';</script>
   <title>Sektor · Nexus</title>
-  <link rel="stylesheet" href="./style.css?v=20261107-sidebar-scroll">
+  <link rel="stylesheet" href="./style.css?v=20261218-clean-status">
 </head>
 <body>
       <div class="phen228-screen-static" aria-hidden="true"></div>
@@ -34,6 +34,7 @@
         <div id="friendsList" class="friends-list"></div>
         <a id="nexusPageLink" class="server-button blobtown-server-btn" href="./nexus.html" title="Open Nexus" aria-label="Open Nexus">🌐</a>
         <a id="dropzonePageLink" class="server-button dropzone-server-btn" href="./dropzone.html" title="Open nexus:dropzone" aria-label="Open nexus:dropzone">⬇</a>
+        <a id="hangoutPageLink" class="server-button" href="./hangout.html" title="Open The Hollow hangout" aria-label="Open The Hollow hangout">⛏</a>
         <a id="rallyPageLink" class="server-button rally-server-btn" href="./drifting-sim-multiplayer.html" title="Open Drifting Sim 6 Multiplayer" aria-label="Open Drifting Sim 6 Multiplayer">🏁</a>
         <a id="cozyDormLink" class="server-button" href="./cozy-dorm.html" title="Open Cozy Dorm" aria-label="Open Cozy Dorm">🛋️</a>
         <a id="gardenfallLink" class="server-button" href="./garden-siege.html" title="Open Gardenfall" aria-label="Open Gardenfall">🌱</a>
@@ -43,13 +44,14 @@
       </div>
       <button id="newServerBtn" class="rail-add" title="Create server">+</button>
       <button id="joinServerBtn" class="rail-join" title="Join server">↗</button>
+      <button id="sektorShopBtn" class="rail-shop" type="button" title="Open Sektor Shop" aria-label="Open Sektor Shop">◆</button>
       <button id="logoutBtn" class="rail-user" type="button" title="Open profile" aria-label="Open profile"></button>
     </aside>
     <aside class="channel-sidebar">
-      <header class="server-header"><div><strong id="serverName">Select a server</strong><small id="serverCode"></small></div><div class="server-header-actions"><button id="editModeBtn" type="button" title="Enable channel edit mode" aria-label="Enable channel edit mode" aria-pressed="false" hidden>✎</button><button id="serverSettingsBtn" type="button" title="Server settings" aria-label="Server settings">⚙</button></div></header>
+      <header class="server-header"><div><strong id="serverName">Select a server</strong><small id="serverCode"></small></div><div class="server-header-actions"><small id="copyInviteStatus" class="copy-invite-status" role="status" aria-live="polite"></small><button id="copyServerInvite" type="button" title="Copy server invite link" aria-label="Copy server invite link" hidden>↗</button><button id="editModeBtn" type="button" title="Enable channel edit mode" aria-label="Enable channel edit mode" aria-pressed="false" hidden>✎</button><button id="serverSettingsBtn" type="button" title="Server settings" aria-label="Server settings">⚙</button></div></header>
       <div class="channel-sidebar-content">
         <div id="friendRequestsPanel" class="friend-requests-panel" hidden><div class="friend-requests-heading"><div class="friend-panel-label">Friend requests</div><button id="refreshFriendRequestsBtn" type="button" class="friend-requests-refresh">Refresh</button></div><div id="friendRequestsStatus" class="friend-requests-status" role="status" aria-live="polite"></div><div id="friendRequestsList"></div></div>
-        <div id="textChannelsLabel" class="channel-label">Text channels</div>
+        <div id="textChannelsLabel" class="channel-label channel-label-row"><span>Text channels</span><span id="unreadChannelCount" class="unread-channel-count" role="status" aria-live="polite" hidden></span><button id="markAllReadBtn" type="button" aria-label="Mark all channels as read" title="Mark all channels as read">✓</button></div>
         <div id="textChannels"></div>
         <div id="voiceChannelsLabel" class="channel-label">Voice channels</div>
         <div id="voiceChannels"></div>
@@ -61,7 +63,14 @@
     </aside>
     <section class="chat-column">
       <section class="youtube-player" aria-label="YouTube audio player"><button id="youtubeOpenBtn" class="youtube-open-btn" type="button"><span class="youtube-player-icon">♪</span><span><strong>Sektor audio</strong><small id="youtubeTopStatus">Open player</small></span></button></section>
-      <header class="chat-header"><button id="friendsBackBtn" class="friends-back-btn" type="button" aria-label="Back to Friends and DMs" title="Back to Friends and DMs" hidden>←</button><div><span id="channelHash">#</span><strong id="channelName">general</strong><span id="channelTopic"></span></div><span id="channelPermission"></span></header>
+      <header class="chat-header"><button id="friendsBackBtn" class="friends-back-btn" type="button" aria-label="Back to Friends and DMs" title="Back to Friends and DMs" hidden>←</button><div><span id="channelHash">#</span><strong id="channelName">general</strong><span id="channelTopic"></span><span id="typingIndicator" class="typing-indicator" role="status" aria-live="polite" hidden></span><span id="dmPresenceStatus" class="dm-presence-status" role="status" aria-live="polite" hidden></span></div><span id="channelPermission"></span><div id="chatHeaderActions" class="chat-header-actions"><button id="savedMessagesToggle" class="saved-messages-toggle" type="button" aria-label="Saved messages on this device" title="Saved messages on this device">🔖<span id="savedMessagesCount" hidden>0</span></button><button id="chatSearchToggle" class="chat-search-toggle" type="button" aria-label="Search recent messages" aria-expanded="false" title="Search recent messages (Ctrl+F)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="8.5" cy="8.5" r="5.25"></circle><path d="m12.5 12.5 4 4"></path></svg></button></div><span id="connectionStatus" class="connection-status" role="status" aria-live="polite" hidden></span></header>
+      <div id="chatSearchPanel" class="chat-search-panel" role="search" hidden>
+        <input id="chatSearchInput" type="search" maxlength="120" placeholder="Search recent loaded messages…" aria-label="Search messages in this conversation">
+        <span id="chatSearchCount" role="status" aria-live="polite">Search the latest loaded messages</span>
+        <button id="chatSearchPrevious" type="button" aria-label="Previous search result" title="Previous result">↑</button>
+        <button id="chatSearchNext" type="button" aria-label="Next search result" title="Next result">↓</button>
+        <button id="chatSearchClose" type="button" aria-label="Close message search" title="Close">×</button>
+      </div>
       <section id="friendHome" class="friend-home" hidden></section>
       <div id="announcement" class="announcement" hidden><small>OWNER ANNOUNCEMENT</small><div id="announcementText"></div></div>
       <section id="notificationPanel" class="notification-panel" aria-label="Website updates" hidden>
@@ -73,14 +82,21 @@
         </section>
       </section>
       <section id="serverPoll" class="server-poll" aria-label="Server vote" hidden></section>
+      <section id="rankChoicePanel" class="rank-choice-panel" aria-label="Ranked channel access" hidden></section>
       <div id="videoStage" class="video-stage" hidden></div>
       <div id="gamesPanel" hidden></div>
       <div id="messages" class="messages"><div class="empty-state">Select a channel to start talking.</div></div>
+      <button id="jumpToLatest" class="jump-to-latest" type="button" aria-live="polite" hidden>↓ New messages</button>
+      <div id="messageDraftStatus" class="message-draft-status" role="status" aria-live="polite" hidden></div>
       <form id="messageForm" class="message-form"><div id="mentionSuggestions" class="mention-suggestions" hidden></div><textarea id="messageInput" rows="1" maxlength="500" placeholder="Message #general" autocomplete="off"></textarea><input id="imageInput" type="file" accept="image/*" hidden><input id="audioInput" type="file" accept="audio/mpeg,audio/wav,audio/ogg,.mp3,.wav,.ogg" hidden><button id="imageButton" type="button" title="Attach image">＋</button><button id="audioButton" type="button" title="Attach MP3, WAV, or OGG">♪</button><button type="submit">Send</button></form>
       <div id="ownerComposer" class="owner-composer" hidden><button id="announcementComposeOpen" type="button">＋ New announcement</button></div>
     </section>
     <aside class="members-sidebar"><header>MEMBERS <span id="memberCount">0</span></header><button id="addFriendBtn" class="add-friend-btn">＋ Add friend</button><div id="membersList"></div></aside>
   </main>
+  <section id="hangoutExperience" class="hangout-experience" aria-label="Sektor server hangout" hidden>
+    <header class="hangout-experience-bar"><strong>SEKTOR · SERVER HANGOUT</strong><button id="hangoutExperienceClose" type="button">Return to Sektor</button></header>
+    <iframe id="hangoutExperienceFrame" title="Sektor server hangout" allow="autoplay; camera; fullscreen; microphone; xr-spatial-tracking" allowfullscreen></iframe>
+  </section>
   <div id="announcementComposeModal" class="announcement-compose-modal" hidden>
     <section class="announcement-compose-card" role="dialog" aria-modal="true" aria-labelledby="announcementComposeTitle">
       <header><h2 id="announcementComposeTitle">New announcement</h2><button id="announcementComposeClose" type="button" aria-label="Close announcement composer">×</button></header>
@@ -124,19 +140,22 @@
   <script>
     const nexusPageUrl = new URL('./nexus.html', window.location.href);
     const dropzonePageUrl = new URL('./dropzone.html', window.location.href);
+    const hangoutPageUrl = new URL('./hangout.html', window.location.href);
     if (new URLSearchParams(window.location.search).get('lan') === '1') {
       nexusPageUrl.searchParams.set('lan', '1');
       dropzonePageUrl.searchParams.set('lan', '1');
+      hangoutPageUrl.searchParams.set('lan', '1');
     }
     document.getElementById('nexusPageLink').href = nexusPageUrl.href;
     document.getElementById('dropzonePageLink').href = dropzonePageUrl.href;
+    document.getElementById('hangoutPageLink').href = hangoutPageUrl.href;
   </script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="firebase-config.js"></script>
   <script src="./lan-adapter.js?v=20261008-10"></script>
-  <script src="./app.js?v=20261020-40"></script>
+  <script src="./app.js?v=20261215-vr-room-in-app"></script>
   <script src="./offline-fallback.js?v=20261020-1"></script>
 </body>
 </html>

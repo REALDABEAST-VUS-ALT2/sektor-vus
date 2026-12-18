@@ -2,15 +2,203 @@ function friendConversationId(friendKey) { return [state.user.key, friendKey].so
 function friendAvatarMarkup(friend) { return friend.avatar ? '<span class="friend-nav-avatar"><img src="' + esc(friend.avatar) + '" alt=""></span>' : '<span class="friend-nav-avatar">' + esc((friend.username || '?').slice(0,2).toUpperCase()) + '</span>'; }
 let friendsLoadPromise=null;
 let friendRequestsRefreshTimer=0;
+const presenceAwayDelay=5*60*1000;
+const typingPresenceDelay=5*1000;
+let presenceAwayTimer=0;
+let typingPresenceTimer=0;
+let currentTypingPresenceContext='';
+let currentPresenceStatus='online';
+async function applyEquippedChatName(element,userKey) {
+  if(!element||!userKey)return;
+  const nameClasses=[
+    'cosmetic-name-rainbow','cosmetic-name-glow','cosmetic-name-neon',
+    'cosmetic-name-chrome','cosmetic-name-gold','cosmetic-name-gradient','cosmetic-name-ice'
+  ];
+  element.classList.remove(...nameClasses);
+  try{
+    let equipped=state.user?.key===userKey?state.user.equippedCosmetics:null;
+    if(!equipped){
+      const snapshot=await db.ref('users/'+safe(userKey)+'/equippedCosmetics').get();
+      equipped=snapshot.val()&&typeof snapshot.val()==='object'?snapshot.val():null;
+    }
+    if(equipped?.name&&nameClasses.includes('cosmetic-name-'+equipped.name))element.classList.add('cosmetic-name-'+equipped.name);
+  }catch(error){}
+}
+let lastPresenceActivityAt=Date.now();
+function normalizeOnlinePresence(value) {
+  const users={};
+  Object.entries(value||{}).forEach(([key,record])=>{
+    if(!record||typeof record!=='object')return;
+    const sessions=[];
+    if(record.key)sessions.push(record);
+    Object.values(record).forEach(session=>{
+      if(session&&typeof session==='object'&&session.key)sessions.push(session);
+    });
+    if(!sessions.length)return;
+    const newestFirst=(first,second)=>Number(second.lastActive||second.joinedAt||0)-Number(first.lastActive||first.joinedAt||0);
+    const activeSessions=sessions.filter(session=>session.status!=='away').sort(newestFirst);
+    const typingSession=sessions.filter(session=>session.typing&&session.typingContext).sort((first,second)=>Number(second.typingAt||0)-Number(first.typingAt||0))[0];
+    users[key]={...((activeSessions[0]||sessions.sort(newestFirst)[0])),key,status:activeSessions.length?'online':'away',
+      typing:!!typingSession,typingContext:typingSession?.typingContext||''};
+  });
+  return users;
+}
+function publishPresenceFields(fields) {
+  if(!state.onlinePresenceRef)return;
+  state.onlinePresenceRef.update(fields).catch(error=>console.warn('[Sektor] Could not update your presence.',error));
+}
+function setPresenceStatus(status) {
+  if(!state.onlinePresenceRef||currentPresenceStatus===status)return;
+  currentPresenceStatus=status;
+  publishPresenceFields({status,lastActive:firebase.database.ServerValue.TIMESTAMP});
+}
+function clearTypingPresence() {
+  clearTimeout(typingPresenceTimer);
+  typingPresenceTimer=0;
+  if(!currentTypingPresenceContext)return;
+  currentTypingPresenceContext='';
+  publishPresenceFields({typing:false,typingContext:'',typingAt:null});
+}
+function typingContextForCurrentView() {
+  if(state.dmFriend)return 'dm:'+friendConversationId(state.dmFriend.key);
+  if(state.activeView==='server'&&state.server&&state.channel)return 'server:'+state.server.code+':'+state.channel;
+  return '';
+}
+function clearTypingPresenceIfContextChanged() {
+  if(currentTypingPresenceContext&&currentTypingPresenceContext!==typingContextForCurrentView())clearTypingPresence();
+}
+function setTypingPresence(context) {
+  if(currentTypingPresenceContext===context)return;
+  currentTypingPresenceContext=context;
+  publishPresenceFields({typing:true,typingContext:context,typingAt:firebase.database.ServerValue.TIMESTAMP});
+}
+function schedulePresenceAway() {
+  clearTimeout(presenceAwayTimer);
+  if(!state.onlinePresenceRef)return;
+  const remaining=Math.max(0,presenceAwayDelay-(Date.now()-lastPresenceActivityAt));
+  presenceAwayTimer=window.setTimeout(()=>{
+    setPresenceStatus('away');
+    clearTypingPresence();
+  },remaining);
+}
+function notePresenceActivity() {
+  if(!state.onlinePresenceRef||document.visibilityState==='hidden')return;
+  lastPresenceActivityAt=Date.now();
+  setPresenceStatus('online');
+  schedulePresenceAway();
+}
+function handleMessageTyping() {
+  if(!state.onlinePresenceRef||document.visibilityState==='hidden')return;
+  notePresenceActivity();
+  const context=typingContextForCurrentView();
+  if(!context||!els.messageInput.value.trim()) {
+    clearTypingPresence();
+    return;
+  }
+  setTypingPresence(context);
+  clearTimeout(typingPresenceTimer);
+  typingPresenceTimer=window.setTimeout(clearTypingPresence,typingPresenceDelay);
+}
+function presenceStatusFor(userKey,typingContext='') {
+  const presence=state.onlineUsers?.[userKey];
+  if(!presence)return state.activeView==='server'&&state.serverPresence?.[userKey]?'online':'offline';
+  if(presence.typing&&(!typingContext||presence.typingContext===typingContext))return 'typing';
+  return presence.status==='away'?'away':'online';
+}
+function presenceStatusLabel(status) {
+  return status==='typing'?'Typing…':status==='away'?'Away':status==='online'?'Online':'Offline';
+}
+function startPresenceActivityTracking() {
+  if(state.presenceActivityTracking)return;
+  state.presenceActivityTracking=true;
+  ['pointerdown','keydown','touchstart','wheel'].forEach(eventName=>document.addEventListener(eventName,notePresenceActivity,{passive:true}));
+  document.addEventListener('visibilitychange',()=>{
+    if(document.visibilityState==='hidden') {
+      clearTimeout(presenceAwayTimer);
+      setPresenceStatus('away');
+      clearTypingPresence();
+    } else notePresenceActivity();
+  });
+}
+function updateDmPresenceStatus() {
+  updateChannelTypingIndicator();
+  if(!els.dmPresenceStatus)return;
+  if(!state.dmFriend) {
+    els.dmPresenceStatus.hidden=true;
+    return;
+  }
+  const status=presenceStatusFor(state.dmFriend.key,'dm:'+friendConversationId(state.dmFriend.key));
+  els.dmPresenceStatus.className='dm-presence-status is-'+status;
+  els.dmPresenceStatus.textContent=presenceStatusLabel(status);
+  els.dmPresenceStatus.title=state.onlineUsers?.[state.dmFriend.key]?'Sektor is open in at least one session.':'Sektor is not open in any active session.';
+  els.dmPresenceStatus.hidden=false;
+}
+function updateChannelTypingIndicator() {
+  if(!els.typingIndicator)return;
+  const context=state.activeView==='server'?typingContextForCurrentView():'';
+  const typers=Object.values(state.onlineUsers||{}).filter(person=>person&&person.key!==state.user?.key&&person.typing&&person.typingContext===context);
+  if(!context||!typers.length) {
+    els.typingIndicator.hidden=true;
+    return;
+  }
+  const names=typers.slice(0,2).map(person=>String(person.name||'Someone'));
+  const label=typers.length===1?names[0]+' is typing…':typers.length===2?names.join(' and ')+' are typing…':names.join(', ')+' and '+(typers.length-2)+' others are typing…';
+  els.typingIndicator.textContent=label;
+  els.typingIndicator.title=label;
+  const typingNameClasses=['cosmetic-name-rainbow','cosmetic-name-glow','cosmetic-name-neon','cosmetic-name-chrome','cosmetic-name-gold','cosmetic-name-gradient','cosmetic-name-ice'];
+  els.typingIndicator.classList.remove(...typingNameClasses);
+  const typingName=typers[0]?.equippedCosmetics?.name;
+  if(typingName&&typingNameClasses.includes('cosmetic-name-'+typingName))els.typingIndicator.classList.add('cosmetic-name-'+typingName);
+  const typingEffectClasses=['typing-effect-sparkles','typing-effect-pulse','typing-effect-glitch','typing-effect-hearts','typing-effect-lightning','typing-effect-bubbles','typing-effect-comet','typing-effect-snow'];
+  els.typingIndicator.classList.remove(...typingEffectClasses);
+  const typingEffect=typers[0]?.equippedCosmetics?.effect;
+  if(typingEffect&&typingEffectClasses.includes('typing-effect-'+typingEffect))els.typingIndicator.classList.add('typing-effect-'+typingEffect);
+  els.typingIndicator.hidden=false;
+}
 function startOnlinePresence() {
   if (!state.user || state.onlinePresenceRef) return;
-  state.onlinePresenceRef = db.ref('onlineUsers/' + state.user.key);
+  state.onlinePresenceRef = db.ref('onlineUsers/' + state.user.key + '/' + voiceSessionId);
   state.onlinePresenceListRef = db.ref('onlineUsers');
-  state.onlinePresenceRef.onDisconnect().remove();
-  state.onlinePresenceRef.set({key:state.user.key,name:state.user.username,avatar:state.user.avatar || '',joinedAt:firebase.database.ServerValue.TIMESTAMP});
+  currentPresenceStatus=document.visibilityState==='hidden'?'away':'online';
+  const establishPresence=()=>state.onlinePresenceRef.onDisconnect().remove().then(()=>state.onlinePresenceRef.set({
+    key:state.user.key,name:state.user.username,avatar:state.user.avatar||'',status:currentPresenceStatus,typing:false,typingContext:'',equippedCosmetics:profileCustomizationDefaults(state.user).equippedCosmetics,
+    joinedAt:firebase.database.ServerValue.TIMESTAMP,lastActive:firebase.database.ServerValue.TIMESTAMP
+  })).then(()=>{
+    startPresenceActivityTracking();
+    if(document.visibilityState==='hidden') {
+      setPresenceStatus('away');
+      clearTypingPresence();
+    } else schedulePresenceAway();
+  }).catch(error=>{
+    console.error('[Sektor] Could not establish online presence.',error);
+    showError('Could not update your online status.');
+  });
+  if(firebase===globalThis.firebase) {
+    state.onlinePresenceConnectionRef=db.ref('.info/connected');
+    state.onlinePresenceConnectionHandler=snap=>{
+      if(snap.val()!==true) {
+        state.onlinePresenceConnected=false;
+        clearTimeout(presenceAwayTimer);
+        return;
+      }
+      const reconnect=state.onlinePresenceConnectedOnce;
+      state.onlinePresenceConnected=true;
+      state.onlinePresenceConnectedOnce=true;
+      if(reconnect) {
+        currentPresenceStatus=document.visibilityState==='hidden'||Date.now()-lastPresenceActivityAt>=presenceAwayDelay?'away':'online';
+        clearTimeout(typingPresenceTimer);
+        typingPresenceTimer=0;
+        currentTypingPresenceContext='';
+      }
+      establishPresence();
+    };
+    state.onlinePresenceConnectionRef.on('value',state.onlinePresenceConnectionHandler);
+  } else establishPresence();
   state.onlinePresenceHandler = snap => {
-    state.onlineUsers = snap.val() || {};
+    state.onlineUsers = normalizeOnlinePresence(snap.val());
     if (els.friendsBtn.classList.contains('active')) renderFriendsArea();
+    if(state.activeView==='server'&&state.server)renderMembers(state.serverPresence);
+    updateDmPresenceStatus();
   };
   state.onlinePresenceListRef.on('value', state.onlinePresenceHandler);
 }
@@ -55,7 +243,8 @@ function renderFriendsArea() {
   if (!state.friends.length) return;
   state.friends.forEach(friend => {
     const row = document.createElement('button'); row.type = 'button'; row.className = 'friend-nav-row' + (state.dmFriend && state.dmFriend.key === friend.key ? ' active' : '');
-    row.innerHTML = friendAvatarMarkup(friend) + '<span class="friend-nav-name">' + esc(friend.username) + '</span>';
+    const status=presenceStatusFor(friend.key);
+    row.innerHTML = friendAvatarMarkup(friend) + '<span class="friend-nav-name">' + esc(friend.username) + '</span><span class="friend-nav-status is-'+status+'" title="'+presenceStatusLabel(status)+'">'+presenceStatusLabel(status)+'</span>';
     row.onclick = () => openPrivateDm(friend);
     els.friendsList.appendChild(row);
   });
@@ -77,7 +266,8 @@ function renderFriendsDirectory() {
   if (!state.friends.length) return;
   state.friends.forEach(friend => {
     const row = document.createElement('button'); row.type = 'button'; row.className = 'friend-directory-row';
-    row.innerHTML = friendAvatarMarkup(friend) + '<span>' + esc(friend.username) + '</span><small>Open DM</small>';
+    const status=presenceStatusFor(friend.key);
+    row.innerHTML = friendAvatarMarkup(friend) + '<span>' + esc(friend.username) + '</span><small class="friend-directory-status is-'+status+'">'+presenceStatusLabel(status)+'</small>';
     row.onclick = () => openPrivateDm(friend); els.friendsDirectory.appendChild(row);
   });
 }
@@ -95,6 +285,8 @@ async function acceptFriendRequest(request) {
   } catch (error) { showError('Could not accept that friend request.'); }
 }
 async function openFriendsArea() {
+  closeMessageSearch();
+  resetPendingMessages();
   const navigationVersion=state.navigationVersion=(state.navigationVersion||0)+1;
   state.activeView='friends';
   stopNotificationRefresh();
@@ -106,7 +298,7 @@ async function openFriendsArea() {
   state.server=null;state.channel='';state.editMode=false;
   applyProfileTheme();
   renderServerPoll();
-  els.appView.classList.add('friends-view','friends-home-view');els.appView.classList.remove('private-dm-view');
+  els.appView.classList.add('friends-view','friends-home-view');els.appView.classList.remove('private-dm-view','no-server');
   els.friendsBtn.classList.add('active');els.friendsList.hidden=false;
   els.friendsBackBtn.hidden=true;
   els.friendRequestsPanel.hidden=false;els.friendsDirectory.hidden=false;
@@ -116,9 +308,10 @@ async function openFriendsArea() {
   els.ownerTools.hidden=true;els.gamesPanel.hidden=true;els.friendHome.hidden=false;
   els.friendHome.innerHTML='<div class="friend-home-header"><div><div class="friend-home-title">Friends &amp; DMs</div><div class="friend-home-subtitle">Private conversations are separate from servers.</div></div><button class="friend-home-add" type="button">＋ Add friend</button></div><div class="friend-home-empty">Choose a friend from the rail to start a private conversation.</div>';
   els.friendHome.querySelector('.friend-home-add').onclick=openFriendModal;
-  els.announcement.hidden=true;els.ownerComposer.hidden=true;
+  els.announcement.hidden=true;els.ownerComposer.hidden=true;updateDmPresenceStatus();
+  setMessageDraftStatus('');
   els.messages.hidden=true;els.messageForm.hidden=true;
-  els.serverName.textContent='Friends & DMs';els.serverCode.textContent='';
+  els.serverName.textContent='Friends & DMs';els.serverCode.textContent='';els.copyServerInvite.hidden=true;els.copyInviteStatus.textContent='';
   els.serverSettings.hidden=true;els.editModeBtn.hidden=true;
   els.channelHash.textContent='◎';els.channelName.textContent='Friends';
   els.channelTopic.textContent='Private conversations';els.channelPermission.textContent='';
@@ -127,6 +320,8 @@ async function openFriendsArea() {
   loadFriends();
 }
 async function openPrivateDm(friend) {
+  closeMessageSearch();
+  resetPendingMessages();
   const navigationVersion=state.navigationVersion=(state.navigationVersion||0)+1;
   state.activeView = 'friends';
   stopNotificationRefresh();
@@ -138,7 +333,7 @@ async function openPrivateDm(friend) {
   state.server=null;state.channel='';state.editMode=false;
   applyProfileTheme();
   renderServerPoll();
-  els.appView.classList.add('friends-view','private-dm-view'); els.appView.classList.remove('friends-home-view');
+  els.appView.classList.add('friends-view','private-dm-view'); els.appView.classList.remove('friends-home-view','no-server');
   els.friendsBtn.classList.add('active'); els.friendsList.hidden = false;
   els.friendsBackBtn.hidden=false;
   els.friendRequestsPanel.hidden = false; els.friendsDirectory.hidden = false;
@@ -146,8 +341,8 @@ async function openPrivateDm(friend) {
   els.voiceChannelsLabel.hidden = true; els.voiceChannels.hidden = true;
   els.voiceMembers.hidden = true; els.voiceControls.hidden = true;
   els.ownerTools.hidden = true; els.gamesPanel.hidden = true; els.friendHome.hidden = true;
-  state.dmFriend=friend;state.channel='';
-  els.serverName.textContent='Direct Messages';els.serverCode.textContent='';
+  state.dmFriend=friend;state.channel='';updateDmPresenceStatus();
+  els.serverName.textContent='Direct Messages';els.serverCode.textContent='';els.copyServerInvite.hidden=true;els.copyInviteStatus.textContent='';
   els.serverSettings.hidden=true;els.editModeBtn.hidden=true;
   replyTo=null;
   els.channelHash.textContent='@';els.channelName.textContent=friend.username;
@@ -162,8 +357,12 @@ async function openPrivateDm(friend) {
   renderServerRail();renderFriendsArea();selectPrivateMessages();
 }
 function selectPrivateMessages() {
+  closeMessageSearch();
+  resetPendingMessages();
+  clearTypingPresenceIfContextChanged();
   els.messages.innerHTML='<div class="empty-state">No messages yet. Say hello.</div>';
   if (!state.dmFriend) return;
+  restoreCurrentMessageDraft();
   const friendKey=state.dmFriend.key;
   const ref=db.ref('dms/'+friendConversationId(friendKey)+'/messages').limitToLast(100);
   state.dmRef=ref;
@@ -190,6 +389,9 @@ function selectPrivateMessages() {
 async function sendPrivateMessage(text) {
   if (!state.dmFriend || !state.user || (!text&&!pendingImage&&!pendingAudio&&!pendingFile)) return;
   const friend=state.dmFriend;
+  const draftContext=activeMessageDraftContext||messageDraftScope();
+  const submittedDraft=els.messageInput.value;
+  persistCurrentMessageDraft();
   const payload={fromAccountKey:state.user.key,name:state.user.username,avatar:state.user.avatar||'',
     key:state.user.key,text,image:pendingImage||'',audioData:pendingAudio||'',audioName:pendingAudioName||'',
     fileData:pendingFile?.data||'',fileName:pendingFile?.name||'',fileType:pendingFile?.type||'',
@@ -201,7 +403,8 @@ async function sendPrivateMessage(text) {
     payload.ts=Date.now();
     renderMessage(payload);
     await messageRef.set(payload);
-    if (state.dmFriend?.key===friend.key) {
+    clearMessageDraft(draftContext,submittedDraft);
+    if (state.dmFriend?.key===friend.key&&activeMessageDraftContext===draftContext&&els.messageInput.value===submittedDraft) {
       els.messageInput.value='';autosizeMessageInput();pendingImage='';pendingAudio='';pendingAudioName='';pendingFile=null;replyTo=null;
       els.messageInput.placeholder='Message @'+friend.username;
       els.imageInput.value='';els.imageButton.textContent='＋';els.audioInput.value='';els.audioButton.textContent='♪';
@@ -446,16 +649,76 @@ let nukeAnimationTimer = 0;
 let glassThemeTimer = 0;
 let channelReadAt = {};
 let unreadChannels = {};
+let pendingMessageCount = 0;
+let messageSearchResults = [];
+let messageSearchIndex = -1;
+let savedMessagesCache=null;
+let messageDraftsCache=null;
+let activeMessageDraftContext='';
+let messageDraftSaveTimer=0;
 const voiceSessionId = (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_');
 const $ = id => document.getElementById(id);
-const els = { authView:$('authView'), appView:$('appView'), loginTab:$('loginTab'), signupTab:$('signupTab'), username:$('usernameInput'), password:$('passwordInput'), authError:$('authError'), authStatus:$('authStatus'), authSubmit:$('authSubmit'), serverList:$('serverList'), serverName:$('serverName'), serverCode:$('serverCode'), friendsBtn:$('friendsBtn'), friendsList:$('friendsList'), friendRequestsPanel:$('friendRequestsPanel'), friendRequestsList:$('friendRequestsList'), friendsDirectory:$('friendsDirectory'), textChannelsLabel:$('textChannelsLabel'), textChannels:$('textChannels'), voiceChannelsLabel:$('voiceChannelsLabel'), voiceChannels:$('voiceChannels'), voiceMembers:$('voiceMembers'), voiceControls:$('voiceControls'), muteVoice:$('muteVoiceBtn'), leaveVoice:$('leaveVoiceBtn'), videoStage:$('videoStage'), gamesPanel:$('gamesPanel'), mediaControlPopup:$('mediaControlPopup'), popupMuteBtn:$('popupMuteBtn'), popupCameraBtn:$('popupCameraBtn'), popupScreenBtn:$('popupScreenBtn'), popupLeaveBtn:$('popupLeaveBtn'), remoteAudio:$('remoteAudio'), ownerTools:$('ownerTools'), editModeBtn:$('editModeBtn'), channelName:$('channelName'), channelTopic:$('channelTopic'), channelPermission:$('channelPermission'), announcement:$('announcement'), announcementText:$('announcementText'), ownerComposer:$('ownerComposer'), announcementInput:$('announcementInput'), messages:$('messages'), messageForm:$('messageForm'), messageInput:$('messageInput'), mentionSuggestions:$('mentionSuggestions'), imageInput:$('imageInput'), imageButton:$('imageButton'), memberCount:$('memberCount'), membersList:$('membersList'), addFriend:$('addFriendBtn'), logout:$('logoutBtn'), newServer:$('newServerBtn'), joinServer:$('joinServerBtn'), serverSettings:$('serverSettingsBtn'), addChannel:$('addChannelBtn'), rank:$('rankBtn'), publish:$('publishAnnouncement'), modal:$('modal'), modalTitle:$('modalTitle'), modalBody:$('modalBody'), modalClose:$('modalClose'), youtubeOpenBtn:$('youtubeOpenBtn'), youtubePopup:$('youtubePopup'), youtubePopupClose:$('youtubePopupClose') };
+const els = { authView:$('authView'), appView:$('appView'), loginTab:$('loginTab'), signupTab:$('signupTab'), username:$('usernameInput'), password:$('passwordInput'), authError:$('authError'), authStatus:$('authStatus'), authSubmit:$('authSubmit'), serverList:$('serverList'), serverName:$('serverName'), serverCode:$('serverCode'), copyServerInvite:$('copyServerInvite'), copyInviteStatus:$('copyInviteStatus'), friendsBtn:$('friendsBtn'), friendsList:$('friendsList'), friendRequestsPanel:$('friendRequestsPanel'), friendRequestsList:$('friendRequestsList'), friendsDirectory:$('friendsDirectory'), textChannelsLabel:$('textChannelsLabel'), textChannels:$('textChannels'), voiceChannelsLabel:$('voiceChannelsLabel'), voiceChannels:$('voiceChannels'), voiceMembers:$('voiceMembers'), voiceControls:$('voiceControls'), muteVoice:$('muteVoiceBtn'), leaveVoice:$('leaveVoiceBtn'), videoStage:$('videoStage'), gamesPanel:$('gamesPanel'), mediaControlPopup:$('mediaControlPopup'), popupMuteBtn:$('popupMuteBtn'), popupCameraBtn:$('popupCameraBtn'), popupScreenBtn:$('popupScreenBtn'), popupLeaveBtn:$('popupLeaveBtn'), remoteAudio:$('remoteAudio'), ownerTools:$('ownerTools'), editModeBtn:$('editModeBtn'), channelName:$('channelName'), channelTopic:$('channelTopic'), dmPresenceStatus:$('dmPresenceStatus'), typingIndicator:$('typingIndicator'), savedMessagesToggle:$('savedMessagesToggle'), savedMessagesCount:$('savedMessagesCount'), messageDraftStatus:$('messageDraftStatus'), channelPermission:$('channelPermission'), connectionStatus:$('connectionStatus'), announcement:$('announcement'), announcementText:$('announcementText'), ownerComposer:$('ownerComposer'), announcementInput:$('announcementInput'), messages:$('messages'), messageForm:$('messageForm'), messageInput:$('messageInput'), mentionSuggestions:$('mentionSuggestions'), imageInput:$('imageInput'), imageButton:$('imageButton'), memberCount:$('memberCount'), membersList:$('membersList'), addFriend:$('addFriendBtn'), logout:$('logoutBtn'), newServer:$('newServerBtn'), joinServer:$('joinServerBtn'), serverSettings:$('serverSettingsBtn'), addChannel:$('addChannelBtn'), rank:$('rankBtn'), publish:$('publishAnnouncement'), modal:$('modal'), modalTitle:$('modalTitle'), modalBody:$('modalBody'), modalClose:$('modalClose'), youtubeOpenBtn:$('youtubeOpenBtn'), youtubePopup:$('youtubePopup'), youtubePopupClose:$('youtubePopupClose') };
 els.audioInput = $('audioInput');
+els.rankChoicePanel = $('rankChoicePanel');
+els.unreadChannelCount = $('unreadChannelCount');
+els.markAllReadBtn = $('markAllReadBtn');
 els.channelHash = $('channelHash');
 els.friendsBackBtn = $('friendsBackBtn');
+els.jumpToLatest = $('jumpToLatest');
 els.popupStopShareBtn=$('popupStopShareBtn');
 els.serverPoll=$('serverPoll');
 els.nukeOverlay=$('nukeOverlay');
 els.createPollButton=$('createPollButton');
+els.chatSearchToggle=$('chatSearchToggle');
+els.chatSearchPanel=$('chatSearchPanel');
+els.chatSearchInput=$('chatSearchInput');
+els.chatSearchCount=$('chatSearchCount');
+els.chatSearchPrevious=$('chatSearchPrevious');
+els.chatSearchNext=$('chatSearchNext');
+els.chatSearchClose=$('chatSearchClose');
+const hasFirebaseBackend=firebase===globalThis.firebase;
+let firebaseConnectionKnown=false;
+let firebaseConnected=false;
+function updateConnectionStatus() {
+  if(!hasFirebaseBackend){
+    els.connectionStatus.textContent='Local mode';
+    els.connectionStatus.dataset.state='local';
+    els.connectionStatus.title='Data is stored in this browser and is not shared online.';
+  }else if(!navigator.onLine){
+    els.connectionStatus.textContent='Offline';
+    els.connectionStatus.dataset.state='offline';
+    els.connectionStatus.title='Your device is offline. Reconnection will happen automatically.';
+  }else if(!firebaseConnectionKnown||!firebaseConnected){
+    els.connectionStatus.textContent=firebaseConnectionKnown?'Reconnecting…':'Connecting…';
+    els.connectionStatus.dataset.state='connecting';
+    els.connectionStatus.title='Waiting for the server connection.';
+  }else{
+    els.connectionStatus.textContent='Connected';
+    els.connectionStatus.dataset.state='connected';
+    els.connectionStatus.title='Connected to Sektor.';
+  }
+}
+window.addEventListener('online',()=>{
+  firebaseConnected=false;
+  updateConnectionStatus();
+});
+window.addEventListener('offline',()=>{
+  firebaseConnected=false;
+  updateConnectionStatus();
+});
+if(hasFirebaseBackend){
+  db.ref('.info/connected').on('value',snapshot=>{
+    firebaseConnectionKnown=true;
+    firebaseConnected=snapshot.val()===true;
+    updateConnectionStatus();
+  },error=>{
+    firebaseConnectionKnown=true;
+    firebaseConnected=false;
+    updateConnectionStatus();
+    console.error('[Sektor] Could not monitor the server connection.',error);
+  });
+}else updateConnectionStatus();
 const fileInput = document.createElement('input');
 const maxMessageAttachmentBytes = 10 * 1024 * 1024;
 fileInput.type = 'file';
@@ -517,7 +780,6 @@ function openOwnerGatedModal(permission, openModal, ...args) {
 function isOwnerEditing() { return hasServerPermission('manageChannels') && state.editMode; }
 function updateEditModeUi() {
   const canManageChannels=hasServerPermission('manageChannels');
-  const canManageRanks=hasServerPermission('manageRanks');
   const canManageAnnouncements=hasServerPermission('manageAnnouncements');
   const enabled=canManageChannels&&state.editMode;
   if (els.editModeBtn) {
@@ -528,10 +790,13 @@ function updateEditModeUi() {
     els.editModeBtn.setAttribute('aria-label', els.editModeBtn.title);
     els.editModeBtn.classList.toggle('active', enabled);
   }
-  if (els.ownerTools) els.ownerTools.hidden = !(canManageChannels||canManageRanks);
+  if (els.ownerTools) els.ownerTools.hidden = !canManageChannels;
   if (els.serverSettings) els.serverSettings.disabled = false;
   if (els.addChannel) els.addChannel.disabled = !canManageChannels;
-  if (els.rank) els.rank.disabled = !canManageRanks;
+  if (els.rank) {
+    els.rank.hidden = !isServerOwner();
+    els.rank.disabled = false;
+  }
   if (els.announcementInput) els.announcementInput.disabled = !canManageAnnouncements;
   if (els.publish) els.publish.disabled = !canManageAnnouncements;
 }
@@ -965,15 +1230,15 @@ async function auth() {
       if ((await db.ref('usernameIndex/' + usernameKey).get()).exists()) throw new Error('That username is already taken.');
       const id = String(Math.floor(100000 + Math.random() * 899999));
       const userRef = db.ref('users').push();
-      await db.ref().update({ ['users/' + userRef.key]: { username:identifier, id, password, friends:{}, serverTags:{}, createdAt:firebase.database.ServerValue.TIMESTAMP }, ['usernameIndex/' + usernameKey]:userRef.key, ['idIndex/' + id]:userRef.key });
-      state.user = { key:userRef.key, username:identifier, id, serverTags:{} };
+      await db.ref().update({ ['users/' + userRef.key]: { username:identifier, id, password, friends:{}, serverTags:{}, cosmetics:[], equippedCosmetics:{}, shopCredits:500, createdAt:firebase.database.ServerValue.TIMESTAMP }, ['usernameIndex/' + usernameKey]:userRef.key, ['idIndex/' + id]:userRef.key });
+      state.user = { key:userRef.key, username:identifier, id, bio:'', profileCover:'gamer', displayName:identifier, pronouns:'', statusText:'', profileBanner:'', profileBannerPosition:'center', accentColor:'#65e6ad', cardColor:'#303642', profileLink:'', profilePrivate:false, cosmetics:[], equippedCosmetics:{ring:'',effect:'',name:'',banner:'',card:'',bio:'',emote:''}, shopCredits:500, serverTags:{} };
     } else {
       const key = await accountKey(identifier);
       if (!key) throw new Error('No account found.');
       const snap = await db.ref('users/' + key).get();
       const user = snap.val();
       if (!user || user.password !== password) throw new Error('Incorrect password.');
-      state.user = { key, username:user.username, id:user.id, avatar:user.avatar || '', serverTags:user.serverTags || {} };
+      state.user = { key, username:user.username, id:user.id, avatar:user.avatar || '', bio:typeof user.bio==='string'?user.bio:'', profileCover:normalizeProfileCover(user.profileCover), ...profileCustomizationDefaults(user), serverTags:user.serverTags || {} };
     }
     localStorage.setItem('vusServersSession', JSON.stringify(state.user));
     const returnTo = new URLSearchParams(location.search).get('returnTo');
@@ -993,11 +1258,230 @@ async function ensureFirebaseAccess() {
     throw new Error('Could not connect to the account service. Anonymous sign-in may need to be enabled in Firebase Authentication.');
   }
 }
-async function showApp() { applyProfileTheme(); els.authView.hidden = true; els.appView.hidden = false; els.logout.textContent = state.user.username.slice(0,2).toUpperCase(); await ensureFirebaseAccess(); startOnlinePresence(); loadFriends(); await loadServers(); const joinCode = new URLSearchParams(location.search).get('join'); if (joinCode) { const existing = state.servers.find(server => String(server.code).toUpperCase() === joinCode.toUpperCase()); if (existing) selectServer(existing.code); else openJoinServerModal(joinCode); } }
+function initSektorCommandPalette() {
+  const header=document.querySelector('.chat-header');
+  if(!header||header.querySelector('#sektorCommandButton'))return;
+  const button=document.createElement('button');
+  button.id='sektorCommandButton';
+  button.type='button';
+  button.className='sektor-command-button';
+  button.title='Open Sektor command menu (Ctrl/Cmd+K)';
+  button.setAttribute('aria-label','Open Sektor command menu');
+  button.textContent='⌘';
+  const actions=$('chatHeaderActions');
+  if(actions)actions.insertBefore(button,actions.firstChild);
+  else header.insertBefore(button,header.querySelector('#savedMessagesToggle')||header.lastChild);
+  button.addEventListener('click',openSektorCommandPalette);
+  window.addEventListener('keydown',event=>{
+    if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){
+      event.preventDefault();
+      openSektorCommandPalette();
+    }
+  });
+}
+function openSektorCommandPalette() {
+  const actions=[
+    {label:'Open my profile',detail:'View or edit your profile',icon:'◉',run:openProfileModal},
+    {label:'Open Sektor Shop',detail:'Browse animated profile cosmetics',icon:'◆',run:openSektorShop},
+    {label:'Open friends',detail:'Friends and private messages',icon:'◎',run:()=>els.friendsBtn.click()},
+    {label:'Create a server',detail:'Start a new Sektor community',icon:'＋',run:openCreateServerModal},
+    {label:'Join a server',detail:'Enter an invite code',icon:'↗',run:()=>openJoinServerModal()},
+    {label:'Open Sektor Hangout',detail:'Launch The Hollow',icon:'⛏',run:()=>{const link=$('hangoutPageLink');if(link)window.location.href=link.href;}},
+    {label:'Search messages',detail:'Search the current conversation',icon:'⌕',run:()=>{if(typeof openChatSearch==='function')openChatSearch();else $('chatSearchToggle')?.click();}},
+    {label:'Mark channels read',detail:'Clear unread channel badges',icon:'✓',run:markAllChannelsRead}
+  ];
+  els.modalTitle.textContent='Sektor command menu';
+  els.modalBody.innerHTML='<label class="sektor-command-search-label" for="sektorCommandSearch">Quick actions</label><input id="sektorCommandSearch" class="modal-input sektor-command-search" type="search" placeholder="Search actions…" autocomplete="off"><div id="sektorCommandResults" class="sektor-command-results"></div>';
+  const input=$('sektorCommandSearch');
+  const results=$('sektorCommandResults');
+  const render=()=>{
+    const query=input.value.trim().toLowerCase();
+    const matches=actions.filter(action=>(action.label+' '+action.detail).toLowerCase().includes(query));
+    results.replaceChildren();
+    matches.forEach(action=>{
+      const option=document.createElement('button');
+      option.type='button';
+      option.className='sektor-command-option';
+      option.innerHTML='<span class="sektor-command-icon">'+esc(action.icon)+'</span><span><strong>'+esc(action.label)+'</strong><small>'+esc(action.detail)+'</small></span>';
+      option.onclick=()=>{els.modal.hidden=true;action.run();};
+      results.append(option);
+    });
+    if(!matches.length){
+      const empty=document.createElement('div');
+      empty.className='sektor-command-empty';
+      empty.textContent='No matching actions.';
+      results.append(empty);
+    }
+  };
+  input.oninput=render;
+  input.onkeydown=event=>{
+    if(event.key==='Enter'){
+      const first=results.querySelector('.sektor-command-option');
+      if(first)first.click();
+    }
+  };
+  els.modal.hidden=false;
+  render();
+  input.focus();
+}
+function initSektorShop() {
+  const button=$('sektorShopBtn');
+  if(button&&!button.dataset.bound){
+    button.dataset.bound='true';
+    button.addEventListener('click',openSektorShop);
+  }
+}
+async function syncShopStateFromFirebase() {
+  if(!state.user?.key)return;
+  try{
+    const snapshot=await db.ref('users/'+safe(state.user.key)).get();
+    const user=snapshot.val();
+    if(!user||typeof user!=='object')return;
+    const defaults=profileCustomizationDefaults({...state.user,...user});
+    Object.assign(state.user,defaults,{
+      shopCredits:Number.isFinite(Number(user.shopCredits))?Math.max(0,Math.floor(Number(user.shopCredits))):(Number.isFinite(Number(state.user.shopCredits))?state.user.shopCredits:500),
+      cosmetics:Array.isArray(user.cosmetics)?sektorCosmetics.filter(item=>user.cosmetics.includes(item.id)).map(item=>item.id):(state.user.cosmetics||[]),
+      equippedCosmetics:defaults.equippedCosmetics
+    });
+  }catch(error){
+    console.warn('[Sektor] Could not refresh Shop inventory.',error);
+  }
+}
+function persistShopSession() {
+  if(!state.user)return;
+  localStorage.setItem('vusServersSession',JSON.stringify(state.user));
+}
+async function openSektorShop() {
+  if(!state.user)return;
+  await syncShopStateFromFirebase();
+  Object.assign(state.user,profileCustomizationDefaults(state.user));
+  const categories=['Avatar ring','Profile effect','Name effect','Banner effect','Card theme','Bio style','Profile emote','Owned'];
+  els.modalTitle.textContent='Sektor Shop';
+  els.modalBody.innerHTML='<div class="sektor-shop-heading"><div><strong>Cosmetics</strong><small>Animated profile decorations · Sektor Credits · Sektorium unaffected</small></div><span class="sektor-shop-balance"><b id="sektorCredits">'+state.user.shopCredits+'</b><span class="sektor-credit-symbol" aria-label="Sektor Credits">◆</span></span></div><div class="sektor-shop-tools"><label for="sektorShopSearch">Search<input id="sektorShopSearch" type="search" maxlength="40" placeholder="Search cosmetics"></label><label for="sektorShopSort">Sort<select id="sektorShopSort"><option value="featured">Featured</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="name">Name</option></select></label></div><div id="sektorShopTabs" class="sektor-shop-tabs"></div><div id="sektorShopGrid" class="sektor-shop-grid"></div><div id="modalError" class="error"></div>';
+  const tabs=$('sektorShopTabs');
+  const grid=$('sektorShopGrid');
+  const search=$('sektorShopSearch');
+  const sort=$('sektorShopSort');
+  let activeCategory=categories[0];
+  const render=()=>{
+    tabs.innerHTML='';
+    grid.replaceChildren();
+    categories.forEach(category=>{
+      const tab=document.createElement('button');
+      tab.type='button';
+      tab.className='sektor-shop-tab'+(category===activeCategory?' active':'');
+      const count=category==='Owned'
+        ?(state.user.cosmetics||[]).length
+        :sektorCosmetics.filter(item=>item.category===category).length;
+      tab.textContent=category+(count?' · '+count:'');
+      tab.onclick=()=>{activeCategory=category;render();};
+      tabs.append(tab);
+    });
+    let items=sektorCosmetics.filter(item=>{
+      if(activeCategory==='Owned')return (state.user.cosmetics||[]).includes(item.id);
+      return item.category===activeCategory;
+    });
+    const query=search.value.trim().toLowerCase();
+    if(query)items=items.filter(item=>(item.name+' '+item.category).toLowerCase().includes(query));
+    items=[...items].sort((a,b)=>{
+      if(sort.value==='price-low')return a.price-b.price;
+      if(sort.value==='price-high')return b.price-a.price;
+      if(sort.value==='name')return a.name.localeCompare(b.name);
+      return sektorCosmetics.indexOf(a)-sektorCosmetics.indexOf(b);
+    });
+    if(!items.length){
+      const empty=document.createElement('div');
+      empty.className='sektor-shop-empty';
+      empty.textContent=query?'No cosmetics match your search.':'No cosmetics owned yet.';
+      grid.append(empty);
+      return;
+    }
+    items.forEach(item=>{
+      const owned=(state.user.cosmetics||[]).includes(item.id);
+      const categoryKey=item.category==='Avatar ring'?'ring':
+        item.category==='Profile effect'?'effect':
+        item.category==='Name effect'?'name':
+        item.category==='Banner effect'?'banner':
+        item.category==='Card theme'?'card':
+        item.category==='Bio style'?'bio':'emote';
+      const suffix=item.preview.startsWith(categoryKey+'-')?item.preview.slice(categoryKey.length+1):item.preview;
+      const equipped=state.user.equippedCosmetics?.[categoryKey]===suffix;
+      const card=document.createElement('article');
+      card.className='sektor-shop-card';
+      card.dataset.rarity=(item.rarity||'Common').toLowerCase();
+      card.innerHTML='<div class="sektor-shop-preview '+esc(item.preview)+'" aria-hidden="true"><span>JU</span>'+((owned||equipped)?'<small class="sektor-shop-owned">'+(equipped?'Equipped':owned?'Owned':'')+'</small>':'')+'</div><div class="sektor-shop-card-copy"><strong>'+esc(item.name)+'</strong><small>'+esc(item.category)+' · '+esc(item.rarity||'Common')+'</small></div>';
+      const action=document.createElement('button');
+      action.type='button';
+      action.className='sektor-shop-action';
+      if(equipped){
+        action.textContent='Unequip';
+        action.onclick=async()=>{
+          action.disabled=true;
+          const equippedCosmetics={...(state.user.equippedCosmetics||{}),[categoryKey]:''};
+          try{
+            await db.ref('users/'+safe(state.user.key)).update({equippedCosmetics});
+            state.user.equippedCosmetics=equippedCosmetics;
+            persistShopSession();
+            publishPresenceFields({equippedCosmetics});
+            render();
+          }catch(error){action.disabled=false;$('modalError').textContent='Could not unequip this cosmetic.';}
+        };
+      }else if(owned){
+        action.textContent='Equip';
+        action.onclick=async()=>{
+          action.disabled=true;
+          const equippedCosmetics={...(state.user.equippedCosmetics||{}) ,[categoryKey]:suffix};
+          try{
+            await db.ref('users/'+safe(state.user.key)).update({equippedCosmetics});
+            state.user.equippedCosmetics=equippedCosmetics;
+            persistShopSession();
+            publishPresenceFields({equippedCosmetics});
+            render();
+          }catch(error){action.disabled=false;$('modalError').textContent='Could not equip this cosmetic.';}
+        };
+      }else{
+        action.innerHTML='<span>'+item.price+'</span> ◆';
+        action.onclick=async()=>{
+          if(state.user.shopCredits<item.price){$('modalError').textContent='Not enough Sektor Credits.';return;}
+          action.disabled=true;
+          const cosmetics=[...(state.user.cosmetics||[]),item.id];
+          const credits=state.user.shopCredits-item.price;
+          const equippedCosmetics={...(state.user.equippedCosmetics||{}) ,[categoryKey]:suffix};
+          try{
+            await db.ref('users/'+safe(state.user.key)).update({cosmetics,equippedCosmetics,shopCredits:credits});
+            state.user.cosmetics=cosmetics;
+            state.user.shopCredits=credits;
+            state.user.equippedCosmetics=equippedCosmetics;
+            persistShopSession();
+            publishPresenceFields({equippedCosmetics});
+            const balance=$('sektorCredits');
+            balance.textContent=String(credits);
+            balance.parentElement.classList.remove('sektor-shop-balance-change');
+            void balance.parentElement.offsetWidth;
+            balance.parentElement.classList.add('sektor-shop-balance-change');
+            card.classList.add('sektor-shop-purchased');
+            render();
+          }catch(error){action.disabled=false;$('modalError').textContent='Could not purchase this cosmetic.';}
+        };
+      }
+      card.append(action);
+      grid.append(card);
+    });
+  };
+  search.addEventListener('input',render);
+  sort.addEventListener('change',render);
+  els.modal.hidden=false;
+  render();
+}
+async function showApp() { applyProfileTheme(); els.authView.hidden = true; els.appView.hidden = false; els.logout.textContent = state.user.username.slice(0,2).toUpperCase(); updateSavedMessageCount(); await ensureFirebaseAccess(); startOnlinePresence(); loadFriends(); await loadServers(); const joinCode = new URLSearchParams(location.search).get('join'); if (joinCode) { const existing = state.servers.find(server => String(server.code).toUpperCase() === joinCode.toUpperCase()); if (existing) selectServer(existing.code); else openJoinServerModal(joinCode); } }
 const showAppWithPendingRefresh=showApp;
 showApp=async function() {
   await showAppWithPendingRefresh();
   startFriendRequestRefresh();
+  initSektorCommandPalette();
+  initSektorShop();
+  const profileKey=new URLSearchParams(location.search).get('profile');
+  if(profileKey)openUserProfile(profileKey);
 };
 function showAuth() { els.authView.hidden = false; els.appView.hidden = true; }
 function avatarMarkup(user, className) { const image = user && user.avatar; return image ? '<div class="' + className + ' has-image"><img src="' + esc(image) + '" alt=""></div>' : '<div class="' + className + '">' + esc((user && user.name || state.user.username).slice(0,2).toUpperCase()) + '</div>'; }
@@ -1079,6 +1563,10 @@ async function confirmCreateServer() {
   selectServer(code);
 }
 async function clearSubscriptions() {
+  persistCurrentMessageDraft();
+  activeMessageDraftContext='';
+  setMessageDraftStatus('');
+  clearTypingPresence();
   try { await leaveVoice(); }
   catch(error) { console.warn('[Sektor] Voice cleanup failed while changing views.',error); }
   if (state.metaRef&&state.metaHandler) state.metaRef.off('value',state.metaHandler);
@@ -1094,7 +1582,7 @@ async function clearSubscriptions() {
 async function selectServer(code) {
   const navigationVersion = state.navigationVersion = (state.navigationVersion || 0) + 1;
   state.activeView = 'server';
-  els.appView.classList.remove('friends-view','friends-home-view','private-dm-view');
+  els.appView.classList.remove('friends-view','friends-home-view','private-dm-view','no-server');
   els.friendsBackBtn.hidden=true;
   try {
     await clearSubscriptions();
@@ -1204,6 +1692,7 @@ const profileThemeOptions=[
   {id:'forest',name:'Forest',colors:['#8bdb8a','#0b1512'],description:'Deep woodland green'},
   {id:'lavender',name:'Lavender',colors:['#c4a7ff','#15131b'],description:'Soft violet and graphite'},
   {id:'rose',name:'Rose',colors:['#ff8eae','#170f15'],description:'Rose light over plum'},
+  {id:'femboy-furry',name:'Femboy Furry',colors:['#ff9dcc','#201624'],description:'Pastel pink, lavender, and mint accents'},
   {id:'synthwave',name:'Synthwave',colors:['#65eddf','#11182b'],description:'Electric cyan and midnight'},
   {id:'phen228',name:'Phen-228 Signal Horror',colors:['#ff3047','#060506'],description:'Red-black static signal'},
   {id:'signalblue',name:'Signal Blue',colors:['#3de4ff','#061426'],description:'Ice-blue signal and pulsing lights'},
@@ -1214,6 +1703,100 @@ const profileThemeOptions=[
   {id:'paper',name:'Paper',colors:['#347d87','#e9edef'],description:'Cool light gray and teal'}
 ];
 const profileThemeNames=profileThemeOptions.map(theme=>theme.id);
+const profileCoverOptions=[
+  {id:'gamer',name:'Gamer',motif:'✦  ◈  ✧'},
+  {id:'night-owl',name:'Night owl',motif:'☾  ✧  ·'},
+  {id:'singer',name:'Singer',motif:'♫  ♪  ♫'},
+  {id:'bunnies',name:'Bunnies',motif:'♡  ✿  ♡'}
+];
+const sektorCosmetics=[
+  {id:'ring-mint',category:'Avatar ring',name:'Mint Pulse',price:120,preview:'ring-mint',rarity:'Rare'},
+  {id:'ring-aurora',category:'Avatar ring',name:'Aurora',price:180,preview:'ring-aurora',rarity:'Epic'},
+  {id:'ring-cosmic',category:'Avatar ring',name:'Cosmic Orbit',price:240,preview:'ring-cosmic',rarity:'Legendary'},
+  {id:'ring-rose',category:'Avatar ring',name:'Rose Circuit',price:160,preview:'ring-rose',rarity:'Rare'},
+  {id:'ring-cobalt',category:'Avatar ring',name:'Cobalt Circuit',price:160,preview:'ring-cobalt',rarity:'Rare'},
+  {id:'ring-gold',category:'Avatar ring',name:'Golden Halo',price:210,preview:'ring-gold',rarity:'Epic'},
+  {id:'ring-void',category:'Avatar ring',name:'Void Ring',price:280,preview:'ring-void',rarity:'Legendary'},
+  {id:'ring-rainbow',category:'Avatar ring',name:'Prism Ring',price:320,preview:'ring-rainbow',rarity:'Mythic'},
+  {id:'effect-sparkles',category:'Profile effect',name:'Sparkles',price:150,preview:'effect-sparkles',rarity:'Rare'},
+  {id:'effect-glitch',category:'Profile effect',name:'Signal Glitch',price:220,preview:'effect-glitch',rarity:'Epic'},
+  {id:'effect-pulse',category:'Profile effect',name:'Accent Pulse',price:130,preview:'effect-pulse',rarity:'Rare'},
+  {id:'effect-hearts',category:'Profile effect',name:'Heart Shower',price:190,preview:'effect-hearts',rarity:'Rare'},
+  {id:'effect-lightning',category:'Profile effect',name:'Lightning',price:260,preview:'effect-lightning',rarity:'Legendary'},
+  {id:'effect-bubbles',category:'Profile effect',name:'Bubble Drift',price:170,preview:'effect-bubbles',rarity:'Epic'},
+  {id:'effect-comet',category:'Profile effect',name:'Comet Trail',price:290,preview:'effect-comet',rarity:'Legendary'},
+  {id:'effect-snow',category:'Profile effect',name:'Frostfall',price:200,preview:'effect-snow',rarity:'Epic'},
+  {id:'name-rainbow',category:'Name effect',name:'Rainbow Name',price:200,preview:'name-rainbow',rarity:'Epic'},
+  {id:'name-glow',category:'Name effect',name:'Lunar Glow',price:140,preview:'name-glow',rarity:'Rare'},
+  {id:'name-neon',category:'Name effect',name:'Neon Sign',price:230,preview:'name-neon',rarity:'Epic'},
+  {id:'name-chrome',category:'Name effect',name:'Chrome Letters',price:250,preview:'name-chrome',rarity:'Legendary'},
+  {id:'name-gold',category:'Name effect',name:'Gold Inlay',price:280,preview:'name-gold',rarity:'Legendary'},
+  {id:'name-gradient',category:'Name effect',name:'Nova Gradient',price:190,preview:'name-gradient',rarity:'Rare'},
+  {id:'name-ice',category:'Name effect',name:'Ice Crystal',price:210,preview:'name-ice',rarity:'Epic'},
+  {id:'banner-stars',category:'Banner effect',name:'Starfall',price:160,preview:'banner-stars',rarity:'Rare'},
+  {id:'banner-rgb',category:'Banner effect',name:'RGB Drift',price:260,preview:'banner-rgb',rarity:'Epic'},
+  {id:'banner-sunset',category:'Banner effect',name:'Electric Sunset',price:180,preview:'banner-sunset',rarity:'Rare'},
+  {id:'banner-ocean',category:'Banner effect',name:'Deep Ocean',price:190,preview:'banner-ocean',rarity:'Rare'},
+  {id:'banner-forest',category:'Banner effect',name:'Mystic Forest',price:210,preview:'banner-forest',rarity:'Epic'},
+  {id:'banner-aurora',category:'Banner effect',name:'Polar Aurora',price:300,preview:'banner-aurora',rarity:'Legendary'},
+  {id:'banner-ember',category:'Banner effect',name:'Ember Storm',price:270,preview:'banner-ember',rarity:'Legendary'},
+  {id:'banner-city',category:'Banner effect',name:'Midnight City',price:230,preview:'banner-city',rarity:'Epic'},
+  {id:'card-glass',category:'Card theme',name:'Frosted Glass',price:180,preview:'card-glass',rarity:'Rare'},
+  {id:'card-neon',category:'Card theme',name:'Neon Grid',price:260,preview:'card-neon',rarity:'Epic'},
+  {id:'card-galaxy',category:'Card theme',name:'Deep Galaxy',price:320,preview:'card-galaxy',rarity:'Legendary'},
+  {id:'card-floral',category:'Card theme',name:'Floral Ink',price:210,preview:'card-floral',rarity:'Rare'},
+  {id:'card-synth',category:'Card theme',name:'Synthwave',price:290,preview:'card-synth',rarity:'Epic'},
+  {id:'card-minimal',category:'Card theme',name:'Obsidian Minimal',price:140,preview:'card-minimal',rarity:'Rare'},
+  {id:'bio-terminal',category:'Bio style',name:'Terminal Bio',price:120,preview:'bio-terminal',rarity:'Rare'},
+  {id:'bio-glass',category:'Bio style',name:'Glass Panel',price:160,preview:'bio-glass',rarity:'Rare'},
+  {id:'bio-neon',category:'Bio style',name:'Neon Bio',price:220,preview:'bio-neon',rarity:'Epic'},
+  {id:'bio-scroll',category:'Bio style',name:'Ancient Scroll',price:250,preview:'bio-scroll',rarity:'Legendary'},
+  {id:'emote-spark',category:'Profile emote',name:'Spark Buddy',price:100,preview:'emote-spark',rarity:'Common'},
+  {id:'emote-ghost',category:'Profile emote',name:'Little Ghost',price:180,preview:'emote-ghost',rarity:'Rare'},
+  {id:'emote-fire',category:'Profile emote',name:'Fire Spirit',price:220,preview:'emote-fire',rarity:'Epic'},
+  {id:'emote-cat',category:'Profile emote',name:'Cyber Cat',price:260,preview:'emote-cat',rarity:'Epic'},
+  {id:'emote-dragon',category:'Profile emote',name:'Pocket Dragon',price:340,preview:'emote-dragon',rarity:'Mythic'}
+];
+function normalizeProfileCover(value) {
+  return profileCoverOptions.some(option=>option.id===value)?value:'gamer';
+}
+function normalizeProfileHex(value,fallback) {
+  return /^#[0-9a-f]{6}$/i.test(String(value||''))?String(value):fallback;
+}
+function normalizeProfileBannerPosition(value) {
+  return ['left','center','right'].includes(value)?value:'center';
+}
+function profileCustomizationDefaults(user={}) {
+  return {
+    displayName:String(user.displayName||user.username||'').slice(0,32),
+    pronouns:String(user.pronouns||'').slice(0,24),
+    statusText:String(user.statusText||'').slice(0,80),
+    profileBanner:String(user.profileBanner||''),
+    profileBannerPosition:normalizeProfileBannerPosition(user.profileBannerPosition),
+    accentColor:normalizeProfileHex(user.accentColor,'#65e6ad'),
+    cardColor:normalizeProfileHex(user.cardColor,'#303642'),
+    profileLink:String(user.profileLink||'').slice(0,200),
+    location:String(user.location||'').slice(0,60),
+    timezone:String(user.timezone||'').slice(0,40),
+    interests:String(user.interests||'').slice(0,120),
+    birthday:String(user.birthday||'').slice(0,20),
+    featuredEmojis:Array.isArray(user.featuredEmojis)?user.featuredEmojis.slice(0,4).filter(value=>typeof value==='string').map(value=>value.slice(0,8)):[],
+    profileLayout:['classic','compact','split'].includes(user.profileLayout)?user.profileLayout:'classic',
+    profilePrivate:user.profilePrivate===true,
+    cosmetics:Array.isArray(user.cosmetics)?user.cosmetics.filter(id=>sektorCosmetics.some(item=>item.id===id)).slice(0,20):[],
+    equippedCosmetics:typeof user.equippedCosmetics==='object'&&user.equippedCosmetics?{
+      ring:typeof user.equippedCosmetics.ring==='string'?user.equippedCosmetics.ring:'',
+      effect:typeof user.equippedCosmetics.effect==='string'?user.equippedCosmetics.effect:'',
+      name:typeof user.equippedCosmetics.name==='string'?user.equippedCosmetics.name:'',
+      banner:typeof user.equippedCosmetics.banner==='string'?user.equippedCosmetics.banner:'',
+      card:typeof user.equippedCosmetics.card==='string'?user.equippedCosmetics.card:'',
+      bio:typeof user.equippedCosmetics.bio==='string'?user.equippedCosmetics.bio:'',
+      emote:typeof user.equippedCosmetics.emote==='string'?user.equippedCosmetics.emote:''
+    }:{ring:'',effect:'',name:'',banner:'',card:'',bio:'',emote:''},
+    sektorCredits:Number.isFinite(Number(user.sektorCredits))?Math.max(0,Math.floor(Number(user.sektorCredits))):500,
+    shopCredits:Number.isFinite(Number(user.shopCredits))?Math.max(0,Math.floor(Number(user.shopCredits))):500
+  };
+}
 function profileThemeStorageKey(user=state.user) { return user?'vusTheme_'+safe(user.key):''; }
 function currentProfileTheme(user=state.user) {
   const key=profileThemeStorageKey(user);
@@ -1269,8 +1852,239 @@ function currentMessageStyle(user=state.user) {
 function openProfileModal() {
   if (!state.user) return;
   state.user.avatar=state.user.avatar||'';
+  Object.assign(state.user,profileCustomizationDefaults(state.user));
   els.modalTitle.textContent='Your profile';
   els.modalBody.innerHTML='<img id="profilePreview" class="profile-preview" src="'+esc(state.user.avatar)+'" alt=""><label class="modal-label" for="profileFile">Profile picture</label><input id="profileFile" class="profile-file" type="file" accept="image/*"><label class="modal-label" for="profileTheme">Color theme</label><select id="profileTheme" class="modal-input"><option value="nexus">Nexus Night</option><option value="ocean">Ocean</option><option value="daylight">Daylight</option><option value="ember">Ember</option><option value="forest">Forest</option><option value="lavender">Lavender</option><option value="rose">Rose</option><option value="synthwave">Synthwave</option><option value="phen228">Phen-228 Signal Horror</option><option value="paper">Paper</option></select><label class="modal-label" for="messageTextEffect">Message text effect</label><select id="messageTextEffect" class="modal-input"><option value="solid">Single color</option><option value="gradient">Two-color gradient</option><option value="rgb">Smooth RGB cycle</option></select><div class="message-style-colors"><label class="modal-label">Text color A<input id="messageColorA" class="modal-color" type="color"></label><label class="modal-label">Text color B<input id="messageColorB" class="modal-color" type="color"></label></div><label class="modal-label" for="messageFont">Message font</label><select id="messageFont" class="modal-input"><option value="system">System sans</option><option value="rounded">Rounded sans</option><option value="serif">Serif</option><option value="mono">Monospace</option></select><label class="modal-label" for="messageBubbleStyle">Bubble style</label><select id="messageBubbleStyle" class="modal-input"><option value="none">No bubble</option><option value="soft">Soft fill</option><option value="gradient">Gradient fill</option><option value="outline">Outline</option><option value="glow">Glow</option></select><div class="message-style-colors"><label class="modal-label">Bubble fill A<input id="bubbleColorA" class="modal-color" type="color"></label><label class="modal-label">Bubble fill B<input id="bubbleColorB" class="modal-color" type="color"></label><label class="modal-label">Bubble edge<input id="bubbleBorder" class="modal-color" type="color"></label></div><label class="modal-label" for="messageBubbleOpacity">Bubble strength <input id="messageBubbleOpacity" type="range" min="0" max="70" step="1"></label><label class="modal-label" for="messageBubbleShape">Bubble corners</label><select id="messageBubbleShape" class="modal-input"><option value="square">Square</option><option value="rounded">Rounded</option><option value="pill">Pill</option></select><div class="message-style-preview" aria-live="polite"><small>MESSAGE PREVIEW</small><span id="messageStylePreview">Your message, your style.</span></div><div id="modalError" class="error"></div><button id="saveProfile" class="primary-btn" type="button">Save profile</button>';
+  const customLabel=document.createElement('div');
+  customLabel.className='modal-label';
+  customLabel.textContent='Profile details';
+  const customGrid=document.createElement('div');
+  customGrid.className='profile-custom-grid';
+  const displayInput=document.createElement('input');
+  displayInput.className='modal-input';
+  displayInput.maxLength=32;
+  displayInput.value=state.user.displayName||state.user.username||'';
+  displayInput.placeholder='Display name';
+  const pronounsInput=document.createElement('input');
+  pronounsInput.className='modal-input';
+  pronounsInput.maxLength=24;
+  pronounsInput.value=state.user.pronouns||'';
+  pronounsInput.placeholder='Pronouns';
+  const statusInput=document.createElement('input');
+  statusInput.className='modal-input';
+  statusInput.maxLength=80;
+  statusInput.value=state.user.statusText||'';
+  statusInput.placeholder='Custom status';
+  const linkInput=document.createElement('input');
+  linkInput.className='modal-input';
+  linkInput.type='url';
+  linkInput.maxLength=200;
+  linkInput.value=state.user.profileLink||'';
+  linkInput.placeholder='Profile or website link';
+  const locationInput=document.createElement('input');
+  locationInput.className='modal-input';
+  locationInput.maxLength=60;
+  locationInput.value=state.user.location||'';
+  locationInput.placeholder='Location';
+  const timezoneInput=document.createElement('input');
+  timezoneInput.className='modal-input';
+  timezoneInput.maxLength=40;
+  timezoneInput.value=state.user.timezone||'';
+  timezoneInput.placeholder='Timezone';
+  const interestsInput=document.createElement('input');
+  interestsInput.className='modal-input';
+  interestsInput.maxLength=120;
+  interestsInput.value=state.user.interests||'';
+  interestsInput.placeholder='Interests, separated by commas';
+  const birthdayInput=document.createElement('input');
+  birthdayInput.className='modal-input';
+  birthdayInput.type='date';
+  birthdayInput.value=/^\d{4}-\d{2}-\d{2}$/.test(state.user.birthday||'')?state.user.birthday:'';
+  const layoutLabel=document.createElement('label');
+  layoutLabel.className='modal-label';
+  layoutLabel.textContent='Card layout';
+  const layoutInput=document.createElement('select');
+  layoutInput.className='modal-input';
+  layoutInput.innerHTML='<option value="classic">Classic</option><option value="compact">Compact</option><option value="split">Split details</option>';
+  layoutInput.value=['classic','compact','split'].includes(state.user.profileLayout)?state.user.profileLayout:'classic';
+  const emojiLabel=document.createElement('label');
+  emojiLabel.className='modal-label';
+  emojiLabel.textContent='Featured emoji';
+  const emojiInput=document.createElement('input');
+  emojiInput.className='modal-input';
+  emojiInput.maxLength=32;
+  emojiInput.value=(state.user.featuredEmojis||[]).join(' ');
+  emojiInput.placeholder='🎮  🎧  ✨';
+  customGrid.append(displayInput,pronounsInput,statusInput,linkInput,locationInput,timezoneInput,interestsInput,birthdayInput,layoutLabel,layoutInput,emojiLabel,emojiInput);
+  const privacyLabel=document.createElement('label');
+  privacyLabel.className='profile-privacy-toggle';
+  privacyLabel.innerHTML='<span><strong>Friends-only profile</strong><small>Hide your full bio from non-friends</small></span>';
+  const privacyInput=document.createElement('input');
+  privacyInput.type='checkbox';
+  privacyInput.checked=state.user.profilePrivate===true;
+  privacyInput.setAttribute('aria-label','Friends-only full bio');
+  privacyLabel.append(privacyInput);
+  const bannerLabel=document.createElement('label');
+  bannerLabel.className='modal-label';
+  bannerLabel.htmlFor='profileBannerFile';
+  bannerLabel.textContent='Profile banner';
+  const bannerInput=document.createElement('input');
+  bannerInput.id='profileBannerFile';
+  bannerInput.className='profile-file';
+  bannerInput.type='file';
+  bannerInput.accept='image/*';
+  const bannerPositionLabel=document.createElement('label');
+  bannerPositionLabel.className='modal-label';
+  bannerPositionLabel.htmlFor='profileBannerPosition';
+  bannerPositionLabel.textContent='Banner focal position';
+  const bannerPosition=document.createElement('select');
+  bannerPosition.id='profileBannerPosition';
+  bannerPosition.className='modal-input';
+  bannerPosition.innerHTML='<option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>';
+  bannerPosition.value=state.user.profileBannerPosition||'center';
+  const colorGrid=document.createElement('div');
+  colorGrid.className='profile-color-grid';
+  const accentInput=document.createElement('input');
+  accentInput.type='color';
+  accentInput.className='modal-color';
+  accentInput.value=normalizeProfileHex(state.user.accentColor,'#65e6ad');
+  const cardInput=document.createElement('input');
+  cardInput.type='color';
+  cardInput.className='modal-color';
+  cardInput.value=normalizeProfileHex(state.user.cardColor,'#303642');
+  colorGrid.innerHTML='<label class="modal-label">Accent color</label><label class="modal-label">Card color</label>';
+  colorGrid.children[0].appendChild(accentInput);
+  colorGrid.children[1].appendChild(cardInput);
+  const coverLabel=document.createElement('div');
+  coverLabel.className='modal-label';
+  coverLabel.textContent='Profile card style';
+  const coverChoices=document.createElement('div');
+  coverChoices.className='profile-cover-choices';
+  const coverPreview=document.createElement('div');
+  coverPreview.className='profile-cover';
+  const coverMotif=document.createElement('span');
+  coverMotif.className='profile-cover-motif';
+  coverMotif.setAttribute('aria-hidden','true');
+  coverPreview.append(coverMotif);
+  const profileCard=document.createElement('article');
+  profileCard.className='profile-card-preview';
+  const avatarPreview=document.createElement('div');
+  avatarPreview.className='profile-card-avatar';
+  const identity=document.createElement('div');
+  identity.className='profile-card-identity';
+  const displayName=document.createElement('strong');
+  const userId=document.createElement('small');
+  const profilePronouns=document.createElement('small');
+  profilePronouns.className='profile-card-pronouns';
+  const profileStatus=document.createElement('small');
+  profileStatus.className='profile-card-status';
+  const profileExtras=document.createElement('div');
+  profileExtras.className='profile-card-extras';
+  const profilePrivacyPreview=document.createElement('small');
+  profilePrivacyPreview.className='profile-card-privacy';
+  identity.append(displayName,userId,profilePronouns,profileStatus,profileExtras,profilePrivacyPreview);
+  const aboutPreview=document.createElement('section');
+  aboutPreview.className='profile-card-about';
+  const aboutHeading=document.createElement('strong');
+  aboutHeading.textContent='About Me';
+  const bioPreviewContent=document.createElement('div');
+  bioPreviewContent.className='public-profile-bio';
+  aboutPreview.append(aboutHeading,bioPreviewContent);
+  profileCard.append(coverPreview,avatarPreview,identity,aboutPreview);
+  for(const option of profileCoverOptions) {
+    const choice=document.createElement('button');
+    choice.type='button';
+    choice.className='profile-cover-choice';
+    choice.dataset.cover=option.id;
+    choice.setAttribute('aria-label',option.name+' profile cover');
+    const swatch=document.createElement('span');
+    swatch.className='profile-cover-swatch profile-cover-'+option.id;
+    swatch.setAttribute('aria-hidden','true');
+    const name=document.createElement('span');
+    name.textContent=option.name;
+    choice.append(swatch,name);
+    choice.addEventListener('click',()=>{
+      state.user.profileCover=option.id;
+      updateBioEditor();
+    });
+    coverChoices.append(choice);
+  }
+  const updateBioEditor=()=>{
+    const selectedCover=normalizeProfileCover(state.user.profileCover);
+    const coverOption=profileCoverOptions.find(option=>option.id===selectedCover);
+    coverPreview.className='profile-cover profile-cover-'+selectedCover;
+    if(state.user.equippedCosmetics?.banner)coverPreview.classList.add('cosmetic-banner-'+state.user.equippedCosmetics.banner);
+    coverMotif.textContent=coverOption.motif;
+    const bannerSource=coverPreview.dataset.bannerValue||state.user.profileBanner||'';
+    if(bannerSource) {
+      coverPreview.style.backgroundImage='linear-gradient(rgba(5,10,18,.12),rgba(5,10,18,.38)),url('+bannerSource+')';
+      coverPreview.style.backgroundSize='cover';
+      coverPreview.style.backgroundPosition=bannerPosition.value+' 50%';
+    } else {
+      coverPreview.style.backgroundImage='';
+      coverPreview.style.backgroundSize='';
+      coverPreview.style.backgroundPosition='';
+    }
+    profileCard.style.setProperty('--profile-accent',accentInput.value);
+    profileCard.style.setProperty('--profile-card-color',cardInput.value);
+    profileCard.dataset.profileLayout=layoutInput.value;
+    profileCard.dataset.cardTheme=state.user.equippedCosmetics?.card||'';
+    profileCard.dataset.profileEmote=state.user.equippedCosmetics?.emote||'';
+    profileCard.dataset.profileEffect=state.user.equippedCosmetics?.effect||'';
+    aboutPreview.className='profile-card-about '+(state.user.equippedCosmetics?.bio?'cosmetic-bio-'+state.user.equippedCosmetics.bio:'');
+    coverPreview.style.setProperty('--profile-accent',accentInput.value);
+    coverChoices.querySelectorAll('.profile-cover-choice').forEach(choice=>{
+      choice.setAttribute('aria-pressed',String(choice.dataset.cover===selectedCover));
+    });
+    displayName.textContent=displayInput.value.trim()||state.user.username||'Your name';
+    displayName.className=state.user.equippedCosmetics?.name?'cosmetic-name-'+state.user.equippedCosmetics.name:'';
+    userId.textContent=state.user.id?'SEKTOR ID · '+state.user.id:'SEKTOR MEMBER';
+    profilePronouns.textContent=pronounsInput.value.trim();
+    profileStatus.textContent=statusInput.value.trim();
+    const extraItems=[];
+    if(locationInput.value.trim())extraItems.push('📍 '+locationInput.value.trim());
+    if(timezoneInput.value.trim())extraItems.push('🕘 '+timezoneInput.value.trim());
+    if(interestsInput.value.trim())extraItems.push('✦ '+interestsInput.value.trim());
+    profileExtras.textContent=extraItems.join('  ·  ');
+    profilePrivacyPreview.textContent=privacyInput.checked?'🔒 Friends-only bio':'Public bio';
+    avatarPreview.replaceChildren();
+    avatarPreview.className='profile-card-avatar';
+    if(state.user.equippedCosmetics?.ring)avatarPreview.classList.add('cosmetic-ring-'+state.user.equippedCosmetics.ring);
+    const avatarSource=document.getElementById('profilePreview').dataset.value||state.user.avatar;
+    if(avatarSource) {
+      const avatar=document.createElement('img');
+      avatar.src=avatarSource;
+      avatar.alt='';
+      avatarPreview.append(avatar);
+    } else {
+      avatarPreview.textContent=String(state.user.username||'S').slice(0,1).toUpperCase();
+    }
+    bioPreviewContent.replaceChildren();
+    if(String(state.user.bio||'').trim())appendProfileBio(bioPreviewContent,state.user.bio);
+    else bioPreviewContent.textContent='About Me is edited separately.';
+  };
+  [displayInput,pronounsInput,statusInput,linkInput,locationInput,timezoneInput,interestsInput,birthdayInput,layoutInput,emojiInput,privacyInput,accentInput,cardInput,bannerPosition].forEach(control=>{
+    control.addEventListener('input',updateBioEditor);
+    control.addEventListener('change',updateBioEditor);
+  });
+  const profileFileInput=document.getElementById('profileFile');
+  profileFileInput.insertAdjacentElement('afterend',customLabel);
+  customLabel.after(customGrid,privacyLabel,bannerLabel,bannerInput,bannerPositionLabel,bannerPosition,colorGrid,coverLabel,coverChoices,profileCard);
+  bannerInput.onchange=event=>{
+    const file=event.target.files[0];
+    if(!file)return;
+    if(file.size>2*1024*1024) {
+      document.getElementById('modalError').textContent='Choose a banner under 2 MB.';
+      return;
+    }
+    const reader=new FileReader();
+    reader.onload=()=>{
+      coverPreview.dataset.bannerValue=reader.result;
+      updateBioEditor();
+    };
+    reader.readAsDataURL(file);
+  };
+  updateBioEditor();
   const logoutButton = document.createElement('button');
   logoutButton.id = 'logoutFromProfile';
   logoutButton.type = 'button';
@@ -1351,6 +2165,7 @@ function openProfileModal() {
       preview.src=reader.result;
       preview.style.display='block';
       preview.dataset.value=reader.result;
+      updateBioEditor();
     };
     reader.readAsDataURL(file);
   };
@@ -1364,19 +2179,384 @@ function openProfileModal() {
   styleControls.forEach(control=>control.addEventListener('input',updateMessagePreview));
   styleControls.forEach(control=>control.addEventListener('change',updateMessagePreview));
   updateMessagePreview();
-  document.getElementById('saveProfile').onclick=()=>{
-    state.user.avatar=preview.dataset.value||state.user.avatar||'';
-    state.user.theme=selectedTheme();
-    state.user.messageStyle=normalizeMessageStyle({effect:messageEffectSelect.value,font:messageFontSelect.value,colorA:messageColorA.value,colorB:messageColorB.value,bubbleStyle:bubbleStyleSelect.value,bubbleColorA:bubbleColorA.value,bubbleColorB:bubbleColorB.value,bubbleBorder:bubbleBorder.value,bubbleOpacity:bubbleOpacity.value,bubbleShape:bubbleShape.value});
-    localStorage.setItem(profileThemeStorageKey(),state.user.theme);
-    localStorage.setItem(messageStyleStorageKey(),JSON.stringify(state.user.messageStyle));
-    localStorage.setItem('vusServersSession',JSON.stringify(state.user));
-    applyProfileTheme(state.user.theme);
-    renderServerRail();
-    els.modal.hidden=true;
-    if (state.server) selectServer(state.server.code);
+  const saveProfileButton=document.getElementById('saveProfile');
+  saveProfileButton.onclick=async()=>{
+    const avatar=preview.dataset.value||state.user.avatar||'';
+    const profileCover=normalizeProfileCover(state.user.profileCover);
+    const profileCustomization={
+      displayName:displayInput.value.trim()||state.user.username,
+      pronouns:pronounsInput.value.trim(),
+      statusText:statusInput.value.trim(),
+      profileBanner:coverPreview.dataset.bannerValue||state.user.profileBanner||'',
+      profileBannerPosition:bannerPosition.value,
+      accentColor:normalizeProfileHex(accentInput.value,'#65e6ad'),
+      cardColor:normalizeProfileHex(cardInput.value,'#303642'),
+      profileLink:linkInput.value.trim(),
+      location:locationInput.value.trim(),
+      timezone:timezoneInput.value.trim(),
+      interests:interestsInput.value.trim(),
+      birthday:birthdayInput.value,
+      featuredEmojis:emojiInput.value.trim().split(/\s+/).filter(Boolean).slice(0,4),
+      profileLayout:['classic','compact','split'].includes(layoutInput.value)?layoutInput.value:'classic',
+      profilePrivate:privacyInput.checked
+    };
+    const error=document.getElementById('modalError');
+    error.textContent='';
+    saveProfileButton.disabled=true;
+    try {
+      await db.ref('users/'+safe(state.user.key)).update({avatar,profileCover,...profileCustomization});
+      state.user.avatar=avatar;
+      state.user.profileCover=profileCover;
+      Object.assign(state.user,profileCustomization);
+      state.user.theme=selectedTheme();
+      state.user.messageStyle=normalizeMessageStyle({effect:messageEffectSelect.value,font:messageFontSelect.value,colorA:messageColorA.value,colorB:messageColorB.value,bubbleStyle:bubbleStyleSelect.value,bubbleColorA:bubbleColorA.value,bubbleColorB:bubbleColorB.value,bubbleBorder:bubbleBorder.value,bubbleOpacity:bubbleOpacity.value,bubbleShape:bubbleShape.value});
+      localStorage.setItem(profileThemeStorageKey(),state.user.theme);
+      localStorage.setItem(messageStyleStorageKey(),JSON.stringify(state.user.messageStyle));
+      localStorage.setItem('vusServersSession',JSON.stringify(state.user));
+      applyProfileTheme(state.user.theme);
+      renderServerRail();
+      els.modal.hidden=true;
+      if (state.server) selectServer(state.server.code);
+    } catch(saveError) {
+      console.error('[Sektor] Could not save the profile.',saveError);
+      error.textContent='Could not save your profile. Check your connection and try again.';
+    } finally {
+      saveProfileButton.disabled=false;
+    }
   };
   els.modal.hidden=false;
+}
+function appendBioPlain(container,text) {
+  String(text).split('\n').forEach((line,index)=>{
+    if(index)container.appendChild(document.createElement('br'));
+    container.appendChild(document.createTextNode(line));
+  });
+}
+function appendProfileBio(container,bio) {
+  const text=String(bio||'').slice(0,500);
+  const tokens=/(https?:\/\/[^\s]+|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*)/g;
+  let offset=0;
+  for(const match of text.matchAll(tokens)){
+    appendBioPlain(container,text.slice(offset,match.index));
+    const token=match[0];
+    if(/^https?:\/\//i.test(token)){
+      const trailing=token.match(/[.,!?;:)\]]+$/)?.[0]||'';
+      const destination=token.slice(0,token.length-trailing.length);
+      let url;
+      try { url=new URL(destination); }
+      catch(error) { appendBioPlain(container,token);offset=match.index+token.length;continue; }
+      if(!['http:','https:'].includes(url.protocol)){
+        appendBioPlain(container,token);
+      }else{
+        const link=document.createElement('a');
+        link.href=url.href;
+        link.target='_blank';
+        link.rel='noopener noreferrer';
+        link.textContent=destination;
+        container.appendChild(link);
+        appendBioPlain(container,trailing);
+      }
+    }else{
+      const tag=token.startsWith('**')?'strong':token.startsWith('~~')?'del':'em';
+      const padding=tag==='strong'||tag==='del'?2:1;
+      const formatted=document.createElement(tag);
+      formatted.textContent=token.slice(padding,-padding);
+      container.appendChild(formatted);
+    }
+    offset=match.index+token.length;
+  }
+  appendBioPlain(container,text.slice(offset));
+}
+function openBioEditorModal() {
+  if(!state.user)return;
+  els.modalTitle.textContent='Edit About Me';
+  els.modalBody.innerHTML='<label class="modal-label" for="profileBioEditor">About Me</label><textarea id="profileBioEditor" class="modal-input profile-bio-input" maxlength="500" rows="7" placeholder="Tell people about yourself..."></textarea><small id="profileBioEditorCount" class="profile-bio-count"></small><div class="profile-bio-editor-preview"><small>LIVE PREVIEW</small><div id="profileBioEditorPreview" class="public-profile-bio"></div></div><div class="profile-bio-format-help"><span><code>**bold**</code></span><span><code>*italic*</code></span><span><code>~~strike~~</code></span><span>Paste HTTPS links</span></div><div id="modalError" class="error"></div><button id="saveProfileBio" class="primary-btn" type="button">Save About Me</button>';
+  const input=$('profileBioEditor');
+  const count=$('profileBioEditorCount');
+  const preview=$('profileBioEditorPreview');
+  input.value=String(state.user.bio||'').slice(0,500);
+  const update=()=>{
+    count.textContent=input.value.length+' / 500';
+    preview.replaceChildren();
+    if(input.value.trim())appendProfileBio(preview,input.value);
+    else preview.textContent='Your About Me preview will appear here.';
+  };
+  input.addEventListener('input',update);
+  update();
+  const save=$('saveProfileBio');
+  save.onclick=async()=>{
+    const bio=input.value.trim();
+    const error=$('modalError');
+    error.textContent='';
+    save.disabled=true;
+    try{
+      await db.ref('users/'+safe(state.user.key)).update({bio});
+      state.user.bio=bio;
+      localStorage.setItem('vusServersSession',JSON.stringify(state.user));
+      await openUserProfile(state.user.key);
+    }catch(saveError){
+      console.error('[Sektor] Could not save About Me.',saveError);
+      error.textContent='Could not save About Me. Check your connection and try again.';
+    }finally{
+      save.disabled=false;
+    }
+  };
+  els.modal.hidden=false;
+  input.focus();
+}
+async function openUserProfile(userKey,fallback={}) {
+  if(!userKey)return;
+  const isCurrentUser=String(userKey)===String(state.user?.key);
+  const isFriend=Array.isArray(state.friends)&&state.friends.some(friend=>String(friend.key)===String(userKey));
+  let profile={
+    username:String(fallback.username||fallback.name||'Member'),
+    id:'',
+    avatar:typeof fallback.avatar==='string'?fallback.avatar:'',
+    bio:typeof fallback.bio==='string'?fallback.bio:'',
+    createdAt:0,
+    friendCount:Object.keys(fallback.friends||{}).length,
+    tagCount:Object.keys(fallback.serverTags||{}).length,
+    profileCover:normalizeProfileCover(fallback.profileCover),
+    ...profileCustomizationDefaults(fallback)
+  };
+  if(isCurrentUser)profile={...profile,...state.user};
+  try{
+    const snapshot=await db.ref('users/'+safe(userKey)).get();
+    const user=snapshot.val();
+    if(user&&typeof user==='object'){
+      profile.username=typeof user.username==='string'?user.username:profile.username;
+      profile.id=typeof user.id==='string'?user.id:'';
+      profile.avatar=typeof user.avatar==='string'?user.avatar:profile.avatar;
+      profile.bio=typeof user.bio==='string'?user.bio:profile.bio;
+      profile.profileCover=normalizeProfileCover(user.profileCover);
+      profile.createdAt=Number(user.createdAt||0);
+      profile.friendCount=Object.keys(user.friends&&typeof user.friends==='object'?user.friends:{}).length;
+      profile.tagCount=Object.keys(user.serverTags&&typeof user.serverTags==='object'?user.serverTags:{}).length;
+      Object.assign(profile,profileCustomizationDefaults(user));
+    }
+  }catch(error){
+    console.error('[Sektor] Could not load this profile.',error);
+    els.modalTitle.textContent='Profile unavailable';
+    els.modalBody.textContent='Could not load this profile. Check your connection and try again.';
+    els.modal.hidden=false;
+    return;
+  }
+  profile.username=String(profile.username||'Member').slice(0,32);
+  profile.bio=String(profile.bio||'').slice(0,500);
+  const bioLocked=profile.profilePrivate===true&&!isCurrentUser&&!isFriend;
+  const publicDisplayName=profile.displayName||profile.username;
+  els.modalTitle.textContent=publicDisplayName;
+  const card=document.createElement('article');
+  card.className='public-profile-card';
+  card.dataset.profileLayout=['classic','compact','split'].includes(profile.profileLayout)?profile.profileLayout:'classic';
+  const equipped=profile.equippedCosmetics||{};
+  card.dataset.avatarRing=equipped.ring||'';
+  card.dataset.profileEffect=equipped.effect||'';
+  card.dataset.nameEffect=equipped.name||'';
+  card.dataset.bannerEffect=equipped.banner||'';
+  card.dataset.cardTheme=equipped.card||'';
+  card.dataset.bioStyle=equipped.bio||'';
+  card.dataset.profileEmote=equipped.emote||'';
+  card.style.setProperty('--profile-accent',normalizeProfileHex(profile.accentColor,'#65e6ad'));
+  card.style.setProperty('--profile-card-color',normalizeProfileHex(profile.cardColor,'#303642'));
+  const cover=document.createElement('div');
+  cover.className='profile-cover profile-cover-'+normalizeProfileCover(profile.profileCover);
+  if(equipped.banner)cover.classList.add('cosmetic-banner-'+equipped.banner);
+  if(profile.profileBanner) {
+    cover.style.backgroundImage='linear-gradient(rgba(5,10,18,.12),rgba(5,10,18,.38)),url('+profile.profileBanner+')';
+    cover.style.backgroundSize='cover';
+    cover.style.backgroundPosition=normalizeProfileBannerPosition(profile.profileBannerPosition)+' 50%';
+  }
+  const coverMotif=document.createElement('span');
+  coverMotif.className='profile-cover-motif';
+  coverMotif.setAttribute('aria-hidden','true');
+  coverMotif.textContent=profileCoverOptions.find(option=>option.id===normalizeProfileCover(profile.profileCover)).motif;
+  cover.append(coverMotif);
+  const heading=document.createElement('div');
+  heading.className='public-profile-heading';
+  heading.innerHTML=avatarMarkup({name:profile.username,avatar:serverInviteIconSource(profile.avatar)},'public-profile-avatar')+
+    '<div class="public-profile-identity"><strong>'+esc(publicDisplayName)+'</strong>'+
+    (publicDisplayName!==profile.username?' <small>@'+esc(profile.username)+'</small>':'')+
+    (profile.pronouns?' <small>'+esc(profile.pronouns)+'</small>':'')+
+    (profile.statusText?' <small class="public-profile-status">'+esc(profile.statusText)+'</small>':'')+
+    (profile.id?' <small>Sektor ID '+esc(profile.id)+'</small>':'')+'</div>';
+  const presenceStatus=String(fallback.status||'offline');
+  const publicAvatar=heading.querySelector('.public-profile-avatar');
+  if(publicAvatar){
+    publicAvatar.classList.add('presence-'+presenceStatus);
+    if(equipped.ring)publicAvatar.classList.add('cosmetic-ring-'+equipped.ring);
+  }
+  const publicName=heading.querySelector('.public-profile-identity strong');
+  if(publicName&&equipped.name)publicName.classList.add('cosmetic-name-'+equipped.name);
+  if(profile.profilePrivate){
+    const privacyBadge=document.createElement('span');
+    privacyBadge.className='public-profile-private-badge';
+    privacyBadge.textContent='Friends-only';
+    heading.append(privacyBadge);
+  }
+  if(profile.profileLink) {
+    try {
+      const profileUrl=new URL(profile.profileLink);
+      if(['http:','https:'].includes(profileUrl.protocol)){
+        const profileLink=document.createElement('a');
+        profileLink.className='public-profile-link';
+        profileLink.href=profileUrl.href;
+        profileLink.target='_blank';
+        profileLink.rel='noopener noreferrer';
+        profileLink.textContent='Visit profile link';
+        heading.append(profileLink);
+      }
+    }catch(error){}
+  }
+  const stats=document.createElement('section');
+  stats.className='public-profile-stats';
+  const statItems=[
+    ['Friends',String(profile.friendCount||0)],
+    ['Server tags',String(profile.tagCount||0)]
+  ];
+  if(profile.createdAt){
+    const joined=new Date(profile.createdAt);
+    if(!Number.isNaN(joined.getTime()))statItems.push(['Joined',joined.toLocaleDateString([],{month:'short',year:'numeric'})]);
+  }
+  statItems.forEach(([label,value])=>{
+    const stat=document.createElement('div');
+    stat.innerHTML='<strong>'+esc(value)+'</strong><small>'+esc(label)+'</small>';
+    stats.append(stat);
+  });
+  const details=document.createElement('section');
+  details.className='public-profile-details';
+  const detailItems=[];
+  if(profile.location)detailItems.push(['Location','📍 '+profile.location]);
+  if(profile.timezone)detailItems.push(['Timezone','🕘 '+profile.timezone]);
+  if(profile.interests)detailItems.push(['Interests','✦ '+profile.interests]);
+  if(profile.birthday){
+    const birthdayDate=new Date(profile.birthday+'T12:00:00');
+    if(!Number.isNaN(birthdayDate.getTime()))detailItems.push(['Birthday','🎂 '+birthdayDate.toLocaleDateString([],{month:'long',day:'numeric'})]);
+  }
+  if(detailItems.length){
+    detailItems.forEach(([label,value])=>{
+      const item=document.createElement('div');
+      item.className='public-profile-detail';
+      const detailLabel=document.createElement('small');
+      detailLabel.textContent=label;
+      const detailValue=document.createElement('span');
+      detailValue.textContent=value;
+      item.append(detailLabel,detailValue);
+      details.append(item);
+    });
+  }
+  if(profile.featuredEmojis.length){
+    const emojiRow=document.createElement('div');
+    emojiRow.className='public-profile-featured';
+    profile.featuredEmojis.forEach(emoji=>{
+      const chip=document.createElement('span');
+      chip.textContent=emoji;
+      emojiRow.append(chip);
+    });
+    details.append(emojiRow);
+  }
+  const about=document.createElement('section');
+  about.className='public-profile-about';
+  if(equipped.bio)about.classList.add('cosmetic-bio-'+equipped.bio);
+  const aboutHeading=document.createElement('h3');
+  aboutHeading.textContent='About me';
+  const bio=document.createElement('div');
+  bio.className='public-profile-bio';
+  if(bioLocked){
+    bio.classList.add('public-profile-bio-locked');
+    bio.textContent='Friends only — become friends to view the full About Me.';
+  }else if(profile.bio)appendProfileBio(bio,profile.bio);
+  else bio.textContent='Nothing here yet.';
+  about.append(aboutHeading,bio);
+  card.append(cover,heading);
+  if(equipped.emote){
+    const emote=document.createElement('span');
+    emote.className='profile-emote cosmetic-emote-'+equipped.emote;
+    emote.setAttribute('aria-hidden','true');
+    emote.textContent={spark:'✦',ghost:'👻',fire:'🔥',cat:'🐾',dragon:'🐉'}[equipped.emote]||'✦';
+    card.append(emote);
+  }
+  if(stats.childElementCount)card.appendChild(stats);
+  if(details.childElementCount)card.appendChild(details);
+  card.appendChild(about);
+  const actions=document.createElement('div');
+  actions.className='public-profile-actions';
+  const shareProfile=document.createElement('button');
+  shareProfile.type='button';
+  shareProfile.className='modal-secondary';
+  shareProfile.textContent='Share profile';
+  shareProfile.onclick=async()=>{
+    const url=new URL('./VUS-Servers.html',location.href);
+    url.searchParams.set('profile',userKey);
+    try{
+      await copyTextToClipboard(url.href);
+      shareProfile.textContent='Link copied';
+      window.setTimeout(()=>{shareProfile.textContent='Share profile';},1400);
+    }catch(error){shareProfile.textContent='Could not copy';}
+  };
+  actions.append(shareProfile);
+  if(profile.id){
+    const copyId=document.createElement('button');
+    copyId.type='button';
+    copyId.className='modal-secondary';
+    copyId.textContent='Copy Sektor ID';
+    copyId.onclick=async()=>{
+      try{
+        await copyTextToClipboard(profile.id);
+        copyId.textContent='Copied';
+        window.setTimeout(()=>{copyId.textContent='Copy Sektor ID';},1400);
+      }catch(error){copyId.textContent='Could not copy';}
+    };
+    actions.append(copyId);
+  }
+  if(isCurrentUser){
+    const editBio=document.createElement('button');
+    editBio.type='button';
+    editBio.className='modal-secondary';
+    editBio.textContent='Edit About Me';
+    editBio.onclick=openBioEditorModal;
+    actions.append(editBio);
+    const edit=document.createElement('button');
+    edit.type='button';
+    edit.className='primary-btn';
+    edit.textContent='Edit your profile';
+    edit.onclick=openProfileModal;
+    actions.append(edit);
+  }else{
+    const addFriend=document.createElement('button');
+    addFriend.type='button';
+    addFriend.className='primary-btn';
+    addFriend.textContent='Add friend';
+    addFriend.onclick=async()=>{
+      addFriend.disabled=true;
+      try{
+        await db.ref().update({
+          ['users/'+safe(userKey)+'/friendRequestsIncoming/'+safe(state.user.key)]:{fromKey:state.user.key,fromUsername:state.user.username,fromAvatar:state.user.avatar||'',sentAt:firebase.database.ServerValue.TIMESTAMP},
+          ['users/'+safe(state.user.key)+'/friendRequestsOutgoing/'+safe(userKey)]:{toUsername:profile.username,sentAt:firebase.database.ServerValue.TIMESTAMP}
+        });
+        addFriend.textContent='Request sent';
+      }catch(error){
+        addFriend.disabled=false;
+        addFriend.textContent='Try again';
+      }
+    };
+    actions.append(addFriend);
+  }
+  if(actions.childElementCount)card.appendChild(actions);
+  els.modalBody.replaceChildren(card);
+  els.modal.hidden=false;
+}
+function attachProfileTrigger(element,userKey,profile) {
+  if(!element||!userKey)return;
+  element.classList.add('profile-trigger');
+  element.setAttribute('role','button');
+  element.setAttribute('aria-label','View '+String(profile.name||profile.username||'Member')+' profile'+(profile.status?'. '+presenceStatusLabel(profile.status):''));
+  element.tabIndex=0;
+  const open=()=>openUserProfile(userKey,profile);
+  element.addEventListener('click',open);
+  element.addEventListener('keydown',event=>{
+    if(event.key==='Enter'||event.key===' '){event.preventDefault();open();}
+  });
 }
 async function logoutSektorAccount() {
   const logoutButton = document.getElementById('logoutFromProfile');
@@ -1820,6 +3000,25 @@ function markChannelRead(channelId, readAt = Date.now()) {
   unreadChannels[channelId] = false;
   saveChannelReadState();
   updateChannelUnreadDot(channelId);
+  updateUnreadChannelCount();
+}
+function markAllChannelsRead() {
+  if (!state.server) return;
+  const readAt=Date.now();
+  channels().forEach(channel=>{
+    channelReadAt[channel.id]=Math.max(Number(channelReadAt[channel.id])||0,readAt);
+    unreadChannels[channel.id]=false;
+    updateChannelUnreadDot(channel.id);
+  });
+  saveChannelReadState();
+  updateUnreadChannelCount();
+}
+function updateUnreadChannelCount() {
+  if(!els.unreadChannelCount||!els.markAllReadBtn)return;
+  const count=channels().filter(channel=>unreadChannels[channel.id]).length;
+  els.unreadChannelCount.textContent=count?count+' unread':'';
+  els.unreadChannelCount.hidden=count===0;
+  els.markAllReadBtn.disabled=count===0;
 }
 function updateChannelUnreadDot(channelId) {
   const unread = !!unreadChannels[channelId];
@@ -1834,6 +3033,7 @@ function updateChannelUnreadDot(channelId) {
 function setChannelUnread(channelId, unread) {
   unreadChannels[channelId] = unread;
   updateChannelUnreadDot(channelId);
+  updateUnreadChannelCount();
 }
 function refreshLocalChannelUnread(channel) {
   if (!state.server || !state.server.localOnly) return;
@@ -1870,20 +3070,73 @@ function syncUnreadChannelWatchers(textChannels) {
   });
 }
 function isGamesChannel(channel) { return !!channel && (channel.type === 'games' || channel.game === true || /^\[games\]\s*/i.test(String(channel.topic || ''))); }
-function rankForMember(memberKey, memberName) { if (!state.server) return null; if (state.server.ownerKey === memberKey) return {name:'Owner', color:'#e8b768', permissions:{manageChannels:true,manageAnnouncements:true,manageMessages:true,manageRanks:true,manageServer:true}}; const rank = state.server.ranks && state.server.ranks[memberKey]; if (!rank) return null; return typeof rank === 'string' ? {name:rank, color:'#9aa5b4', permissions:{}} : rank; }
+function rankForMember(memberKey, memberName) {
+  if (!state.server) return null;
+  if (state.server.ownerKey === memberKey) return {name:'Owner', color:'#e8b768', permissions:{manageChannels:true,manageAnnouncements:true,manageMessages:true,manageRanks:true,manageServer:true}};
+  const rank = state.server.ranks && state.server.ranks[memberKey];
+  if (rank) return typeof rank === 'string' ? {name:rank, color:'#9aa5b4', permissions:{}} : rank;
+  return null;
+}
+function renderRankChoicePanel(channel) {
+  const panel=els.rankChoicePanel;
+  if(!panel)return;
+  panel.replaceChildren();
+  panel.hidden=channel?.type!=='ranked';
+  if(panel.hidden||!state.server||!state.user)return;
+  const heading=document.createElement('strong');
+  heading.textContent='Ranked chat access';
+  const description=document.createElement('span');
+  description.className='rank-choice-description';
+  description.textContent=isServerOwner()
+    ? 'Assign or remove member ranks with Manage ranks. Only assigned ranks unlock this channel.'
+    : 'Only the server owner can assign ranks that unlock this channel.';
+  panel.append(heading,description);
+}
+async function copyTextToClipboard(text) {
+  if(navigator.clipboard?.writeText&&window.isSecureContext){
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const input=document.createElement('textarea');
+  input.value=text;
+  input.setAttribute('readonly','');
+  input.style.position='fixed';input.style.left='-9999px';input.style.top='0';
+  document.body.appendChild(input);
+  let copied=false;
+  try{input.select();copied=document.execCommand('copy');}
+  finally{input.remove();}
+  if(!copied)throw new Error('Clipboard access is unavailable.');
+}
+async function copyServerInvite() {
+  const server=state.server;
+  if(!server||state.activeView!=='server'||server.localOnly)return;
+  const inviteUrl=new URL('./VUS-Servers.html',location.href);
+  inviteUrl.searchParams.set('join',server.code);
+  try{
+    await copyTextToClipboard(inviteUrl.href);
+    if(state.server?.code===server.code)els.copyInviteStatus.textContent='Invite link copied';
+  }catch(error){
+    console.error('[Sektor] Could not copy the server invite link.',error);
+    if(state.server?.code===server.code)els.copyInviteStatus.textContent='Copy failed · code: '+server.code;
+  }
+}
 function renderServer() {
-  if (state.activeView==='friends') {renderServerPoll();return;}
+  if (state.activeView==='friends') {els.copyServerInvite.hidden=true;renderRankChoicePanel(null);renderServerPoll();return;}
   if (state.dmFriend) closePrivateDm();
-  if (!state.server) {els.createPollButton.hidden=true;renderServerPoll();return clearServer();}
+  if (!state.server) {els.createPollButton.hidden=true;renderServerPoll();renderRankChoicePanel(null);return clearServer();}
+  els.appView.classList.remove('no-server');
   renderServerPoll();
   els.serverName.textContent = state.server.name;
   els.serverCode.textContent = 'Invite code: ' + state.server.code;
+  els.copyServerInvite.hidden=!!state.server.localOnly;
+  els.copyInviteStatus.textContent='';
   const allChannels = channels();
   const text = allChannels.filter(channel => !['voice','video','games'].includes(channel.type));
   const voice = allChannels.filter(channel => channel.type === 'voice' || channel.type === 'video');
   const games = allChannels.filter(channel => channel.type === 'games');
   const current = allChannels.find(channel => channel.id === state.channel) || text[0];
   if (current) state.channel = current.id;
+  renderRankChoicePanel(current);
   const canManageChannels=hasServerPermission('manageChannels');
   els.textChannels.innerHTML = '';
   text.forEach(channel => {
@@ -1921,9 +3174,10 @@ function renderServer() {
     els.textChannels.appendChild(button);
     updateChannelUnreadDot(channel.id);
   });
-  els.ownerTools.hidden = !(canManageChannels||hasServerPermission('manageRanks'));
+  els.ownerTools.hidden = !canManageChannels;
   syncUnreadChannelWatchers(text);
-  if (!current) {els.createPollButton.hidden=true;renderServerPoll();return;}
+  updateUnreadChannelCount();
+  if (!current) {els.createPollButton.hidden=true;renderRankChoicePanel(null);renderServerPoll();return;}
   const announcementChannel = current.type === 'announcement';
   const notificationChannel = current.type === 'notifications';
   if (notificationChannel) els.serverPoll.hidden = true;
@@ -1994,7 +3248,7 @@ function renderServer() {
 function addChannelDeleteButton(channelButton, channel) { if (!isOwnerEditing()) return; const renameButton = document.createElement('button'); renameButton.className = 'channel-action channel-rename'; renameButton.type = 'button'; renameButton.title = 'Rename ' + channel.name; renameButton.textContent = '✎'; renameButton.onclick = event => { event.stopPropagation(); openRenameChannelModal(channel); }; channelButton.appendChild(renameButton); if (['general','announcements','lounge'].includes(channel.id)) return; const removeButton = document.createElement('button'); removeButton.className = 'channel-action channel-delete'; removeButton.type = 'button'; removeButton.title = 'Delete ' + channel.name; removeButton.textContent = '×'; removeButton.onclick = event => { event.stopPropagation(); openDeleteChannelModal(channel); }; channelButton.appendChild(removeButton); }
 function openRenameChannelModal(channel) { if (!state.server || state.server.ownerKey !== state.user.key) return; els.modalTitle.textContent = 'Rename channel'; els.modalBody.innerHTML = '<label class="modal-label" for="renameChannelName">Channel name</label><input id="renameChannelName" class="modal-input" maxlength="24" value="' + esc(channel.name) + '"><div id="modalError" class="error"></div><button id="saveChannelName" class="primary-btn">Save name</button>'; els.modal.hidden = false; const input = document.getElementById('renameChannelName'); const error = document.getElementById('modalError'); input.focus(); input.select(); document.getElementById('saveChannelName').onclick = async () => { const name = input.value.trim(); if (!name) { error.textContent = 'Enter a channel name.'; return; } try { if (state.server.localOnly) { state.server.channels[channel.id].name = name.slice(0,24); saveLocalServers(localServers().map(server => server.code === state.server.code ? state.server : server)); } else await db.ref('serverMeta/' + state.server.code + '/channels/' + channel.id + '/name').set(name.slice(0,24)); els.modal.hidden = true; renderServer(); } catch (renameError) { error.textContent = 'Could not rename this channel.'; } }; }
 function openDeleteChannelModal(channel) { els.modalTitle.textContent = 'Delete channel'; els.modalBody.innerHTML = '<p class="modal-copy">Delete <strong>#' + esc(channel.name) + '</strong>? Messages in this channel will no longer be available.</p><div id="modalError" class="error"></div><div class="modal-actions"><button id="cancelDelete" class="modal-secondary">Cancel</button><button id="confirmDelete" class="modal-danger">Delete channel</button></div>'; els.modal.hidden = false; document.getElementById('cancelDelete').onclick = () => { els.modal.hidden = true; }; document.getElementById('confirmDelete').onclick = async () => { try { if (state.server.localOnly) { delete state.server.channels[channel.id]; saveLocalServers(localServers().map(server => server.code === state.server.code ? state.server : server)); } else await db.ref('serverMeta/' + state.server.code + '/channels/' + channel.id).remove(); if (state.channel === channel.id) state.channel = 'general'; els.modal.hidden = true; renderServer(); } catch (error) { document.getElementById('modalError').textContent = 'Could not delete this channel.'; } }; }
-function closePrivateDm() { state.dmFriend = null; if (state.dmRef && state.dmHandler) state.dmRef.off('child_added', state.dmHandler); state.dmRef = null; state.dmHandler = null; }
+function closePrivateDm() { state.dmFriend = null; updateDmPresenceStatus(); if (state.dmRef && state.dmHandler) state.dmRef.off('child_added', state.dmHandler); state.dmRef = null; state.dmHandler = null; }
 function selectChannel(id) {
   if (!state.server || !channels().some(channel => channel.id === id)) return;
   closePrivateDm();
@@ -2256,9 +3510,31 @@ function renderGamesPanel(active, standalone = false) {
     </div>
   ` : '';
 
+  const activePlayerKey=safe(state.user?.key);
+  const gameCards=games.map(game=>{
+    const sameGame=active?.gameId===game.id;
+    const waiting=active?.status==='waiting';
+    const finished=active?.status==='finished';
+    const isPlayer=!!active?.players?.[activePlayerKey];
+    let label=finished?(sameGame?'New match':'Start game'):'Start game';
+    let disabled=!!state.server?.localOnly;
+    let title=disabled?'Multiplayer games need an online server.':'';
+    if(active&&!finished){
+      if(sameGame){
+        if(waiting)label=isPlayer?'Open game':'Join game';
+        else if(isPlayer)label='Open game';
+        else {label='In progress';disabled=true;title='This match has already started.';}
+      }else{
+        label='Finish current game';
+        disabled=true;
+        title='Finish or cancel the active match before starting another game.';
+      }
+    }
+    return '<article class="game-card"><div class="game-icon">'+game.icon+'</div><div class="game-card-copy"><strong>'+game.name+'</strong><small>'+game.desc+'</small></div><button type="button" data-game="'+game.id+'"'+(disabled?' disabled':'')+(title?' title="'+title+'"':'')+'>'+label+'</button></article>';
+  }).join('');
   els.gamesPanel.innerHTML = standalone
     ? '<div class="games-heading"><strong>Nexus</strong><span>' + (useLanBackend ? 'Shared multiplayer world' : 'Local world · not multiplayer') + '</span></div>' + blobtownMarkup
-    : '<div class="games-heading"><strong>Party games</strong><span>Playable rounds · shared with this server</span></div>' + games.map(game => '<article class="game-card"><div class="game-icon">' + game.icon + '</div><div class="game-card-copy"><strong>' + game.name + '</strong><small>' + game.desc + '</small></div><button type="button" data-game="' + game.id + '"' + (state.server?.localOnly?' disabled title="Multiplayer games need an online server."':'') + '>' + (active?.gameId===game.id&&active.status==='waiting'?'Join game':active?.gameId===game.id&&active.status==='finished'?'New match':active?.gameId===game.id?'Open game':'Start game') + '</button></article>').join('') + (state.server?.localOnly?'<p class="games-status">Playable multiplayer rounds are available on online servers.</p>':'') + '<div data-game-round></div>' + blobtownMarkup;
+    : '<div class="games-heading"><strong>Party games</strong><span>Playable rounds · shared with this server</span></div>' + gameCards + (state.server?.localOnly?'<p class="games-status">Playable multiplayer rounds are available on online servers.</p>':'') + '<div data-game-round></div>' + blobtownMarkup;
 
   els.gamesPanel.querySelectorAll('[data-game]').forEach(button => {
     button.onclick = () => startPartyGame(button.dataset.game);
@@ -2536,19 +3812,23 @@ function renderPartyGame(game) {
     const choices=game.choices||{},picked=!!choices[playerKey];
     content='<p>First to two round wins. '+Object.values(players).map(item=>esc(item.name)+': '+Number(game.scores?.[safe(item.key)]||0)).join(' · ')+'</p><div class="party-game-actions">'+['rock','paper','scissors'].map(choice=>'<button type="button" data-game-action="rps-pick" data-choice="'+choice+'"'+(!player||game.status!=='playing'||picked?' disabled':'')+'>'+choice[0].toUpperCase()+choice.slice(1)+'</button>').join('')+'</div>';
     if(game.status==='roundComplete'||game.status==='finished'){const winner=game.roundWinner?players[safe(game.roundWinner)]?.name:'Tie';content+='<p class="party-game-result">Round '+Number(game.round||1)+': '+(game.roundWinner?esc(winner||'A player')+' wins with '+esc(choices[safe(game.roundWinner)]||'')+'.':'It is a tie.')+'</p>'+(isHost&&game.status==='roundComplete'?'<button type="button" data-game-action="next">Next round</button>':'');}
-    if(game.status==='finished')content+='<p class="party-game-result">'+esc(players[safe(game.winner)]?.name||'A player')+' won the match!</p>';
+    if(game.status==='finished')content+=game.winner?'<p class="party-game-result">'+esc(players[safe(game.winner)]?.name||'A player')+' won the match!</p>':'<p class="party-game-result">Match ended by the host.</p>';
   } else if(game.gameId==='prompt-party'){
     const submissions=game.submissions||{};
     if(game.status==='waiting')content='<p>'+(isHost?'Start when at least two players are in the room.':'Waiting for the host to start a round.')+'</p>'+(isHost?'<button type="button" data-game-action="prompt-start"'+(count<2?' disabled':'')+'>Start round</button>':'');
     else if(game.status==='answering')content='<blockquote class="party-game-prompt">'+esc(game.prompt||'')+'</blockquote>'+(player&&!submissions[playerKey]?'<form data-prompt-submit class="party-game-form"><label>Write your answer<input name="answer" maxlength="160" required></label><button type="submit">Submit answer</button></form>':'<p>Submitted '+Object.keys(submissions).length+'/'+count+' answers.</p>');
     else if(game.status==='judging')content='<blockquote class="party-game-prompt">'+esc(game.prompt||'')+'</blockquote>'+(isHost?Object.entries(submissions).map(([key,answer],index)=>'<button type="button" class="party-answer" data-game-action="prompt-choose" data-player-key="'+esc(key)+'">Answer '+(index+1)+': '+esc(answer.text)+'</button>').join(''):'<p>All answers are in. The host is choosing a winner.</p>');
+    else if(game.status==='finished'&&!game.winner)content='<blockquote class="party-game-prompt">'+esc(game.prompt||'')+'</blockquote><p class="party-game-result">Match ended by the host.</p>';
     else content='<blockquote class="party-game-prompt">'+esc(game.prompt||'')+'</blockquote><p class="party-game-result">'+esc(players[safe(game.winner)]?.name||'A player')+' won: “'+esc(submissions[safe(game.winner)]?.text||'')+'”</p>'+(isHost?'<button type="button" data-game-action="prompt-next">Start next round</button>':'');
     if(game.scores)content+='<p class="party-game-result">Wins: '+Object.values(players).map(item=>esc(item.name)+': '+Number(game.scores?.[safe(item.key)]||0)).join(' · ')+'</p>';
   }
   const playerLimit=game.gameId==='color-clash'||game.gameId==='rock-paper-scissors'?2:game.gameId==='prompt-party'?6:8;
+  if(game.status==='waiting'&&isHost)content+='<button type="button" data-game-action="cancel">Cancel match</button>';
+  else if(game.status!=='finished'&&isHost)content+='<button type="button" data-game-action="end">End match</button>';
   let message=game.status==='waiting'?'Waiting for players · '+count+'/'+playerLimit:game.status==='playing'?'Round in progress':game.status==='answering'?'Waiting for everyone to submit':game.status==='judging'?'The host is judging answers':game.status==='roundComplete'?'Round complete':(players[safe(game.winner)]?.name||'A player')+' won!';
   if(game.gameId==='color-clash'&&game.status==='playing')message=game.turn===state.user.key?'Your turn — play a matching color or number.':(players[safe(game.turn)]?.name||'Opponent')+' is playing.';
-  if(game.gameId==='trivia-blitz'&&game.status==='finished')message=game.winner?(players[safe(game.winner)]?.name||'A player')+' won Trivia Blitz!':'Trivia Blitz finished in a tie.';
+  if(game.endedByHost)message='Match ended by the host.';
+  else if(game.gameId==='trivia-blitz'&&game.status==='finished')message=game.winner?(players[safe(game.winner)]?.name||'A player')+' won Trivia Blitz!':'Trivia Blitz finished in a tie.';
   root.innerHTML='<section class="party-round-panel"><div class="party-round-heading"><strong>'+esc(gameName)+'</strong><span>'+message+'</span></div><p class="party-player-list">Players: '+(participants||'None')+'</p><div data-game-error class="games-status" role="status" aria-live="polite"></div>'+content+'</section>';
   root.querySelectorAll('[data-game-action]').forEach(button=>button.onclick=()=>handlePartyGameAction(button.dataset.gameAction,button.dataset));
   const answerForm=root.querySelector('[data-prompt-submit]');
@@ -2611,6 +3891,17 @@ async function handlePartyGameAction(action,data) {
       if(current.status==='finished')throw new Error('This match is no longer active.');
       const key=safe(state.user.key),player=current.players?.[key],isHost=current.hostKey===state.user.key;
       if(!player)throw new Error('Join the match before playing.');
+      if(action==='cancel'){
+        if(!isHost||current.status!=='waiting')throw new Error('Only the host can cancel a waiting match.');
+        return null;
+      }
+      if(action==='end'){
+        if(!isHost||current.status==='waiting')throw new Error('Only the host can end an active match; cancel it while it is waiting.');
+        current.status='finished';
+        current.winner='';
+        current.endedByHost=true;
+        return current;
+      }
       if(action==='draw'){
         if(current.gameId!=='color-clash'||current.status!=='playing'||current.turn!==state.user.key)throw new Error('It is not your turn.');
         if(!current.deck?.length){const top=current.discard.pop();current.deck=current.discard.splice(0);for(let i=current.deck.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[current.deck[i],current.deck[j]]=[current.deck[j],current.deck[i]];}current.discard=[top];}
@@ -2701,8 +3992,165 @@ async function handlePartyGameAction(action,data) {
   } catch(error){partyGameError('Could not make that move: '+error.message);}
 }
 function watchGamesChannel(channelId) { if (state.gameRef && state.gameHandler) state.gameRef.off('value', state.gameHandler); state.gameRef = db.ref('serverGames/' + state.server.code + '/' + safe(channelId) + '/active'); state.gameHandler = snap => renderGamesPanel(snap.val()); state.gameRef.on('value', state.gameHandler); }
+function renderPendingMessages() {
+  if(!els.jumpToLatest)return;
+  els.jumpToLatest.hidden=pendingMessageCount===0;
+  if(pendingMessageCount)els.jumpToLatest.textContent='↓ Jump to latest · '+pendingMessageCount+' new message'+(pendingMessageCount===1?'':'s');
+}
+function resetPendingMessages() {
+  pendingMessageCount=0;
+  if(els.jumpToLatest)renderPendingMessages();
+}
+function closeMessageSearch(restoreFocus=false) {
+  if(!els.chatSearchPanel)return;
+  els.chatSearchPanel.hidden=true;
+  els.chatSearchToggle.setAttribute('aria-expanded','false');
+  els.chatSearchInput.value='';
+  els.chatSearchCount.textContent='Search the latest loaded messages';
+  messageSearchResults=[];
+  messageSearchIndex=-1;
+  els.messages.querySelectorAll('.message').forEach(item=>item.classList.remove('search-match','search-current'));
+  if(restoreFocus)els.chatSearchToggle.focus();
+}
+function openMessageSearch() {
+  if(els.messages.hidden)return;
+  els.chatSearchPanel.hidden=false;
+  els.chatSearchToggle.setAttribute('aria-expanded','true');
+  els.chatSearchInput.focus();
+}
+function focusMessageSearchResult(shouldScroll=true) {
+  messageSearchResults.forEach((item,index)=>item.classList.toggle('search-current',index===messageSearchIndex));
+  if(messageSearchIndex<0)return;
+  els.chatSearchCount.textContent=(messageSearchIndex+1)+' of '+messageSearchResults.length+' matches';
+  if(shouldScroll){
+    const behavior=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth';
+    messageSearchResults[messageSearchIndex].scrollIntoView({block:'nearest',behavior});
+  }
+}
+function updateMessageSearch(resetIndex=true,shouldScroll=true) {
+  const previousResult=messageSearchResults[messageSearchIndex];
+  const query=els.chatSearchInput.value.trim().toLowerCase();
+  els.messages.querySelectorAll('.message').forEach(item=>item.classList.remove('search-match','search-current'));
+  if(!query){
+    messageSearchResults=[];
+    messageSearchIndex=-1;
+    els.chatSearchCount.textContent='Search the latest loaded messages';
+    return;
+  }
+  messageSearchResults=[...els.messages.querySelectorAll('.message')].filter(item=>{
+    const searchable=[item.querySelector('.message-name')?.textContent,item.querySelector('.message-text')?.textContent,item.querySelector('.reply-preview')?.textContent].join(' ').toLowerCase();
+    return searchable.includes(query);
+  });
+  messageSearchResults.forEach(item=>item.classList.add('search-match'));
+  if(!messageSearchResults.length){
+    messageSearchIndex=-1;
+    els.chatSearchCount.textContent='No matches in loaded messages';
+    return;
+  }
+  if(resetIndex)messageSearchIndex=0;
+  else if(previousResult&&messageSearchResults.includes(previousResult))messageSearchIndex=messageSearchResults.indexOf(previousResult);
+  else messageSearchIndex=Math.min(Math.max(0,messageSearchIndex),messageSearchResults.length-1);
+  focusMessageSearchResult(shouldScroll);
+}
+function stepMessageSearch(direction) {
+  if(!messageSearchResults.length)return;
+  messageSearchIndex=(messageSearchIndex+direction+messageSearchResults.length)%messageSearchResults.length;
+  focusMessageSearchResult();
+}
+function setMessageDraftStatus(text) {
+  if(!els.messageDraftStatus)return;
+  els.messageDraftStatus.textContent=text;
+  els.messageDraftStatus.hidden=!text;
+}
+function messageDraftStorageKey() {
+  return 'vusMessageDrafts_'+encodeURIComponent(String(state.user.key));
+}
+function messageDraftScope() {
+  if(state.dmFriend)return 'dm:'+friendConversationId(state.dmFriend.key);
+  if(state.server&&state.channel)return 'server:'+state.server.code+':'+state.channel;
+  return '';
+}
+function loadMessageDrafts() {
+  if(!state.user)return {};
+  if(messageDraftsCache)return messageDraftsCache;
+  try {
+    const stored=JSON.parse(localStorage.getItem(messageDraftStorageKey())||'{}');
+    messageDraftsCache=stored&&typeof stored==='object'&&!Array.isArray(stored)?stored:{};
+  } catch(error) {
+    console.warn('[Sektor] Could not read message drafts.',error);
+    messageDraftsCache={};
+  }
+  return messageDraftsCache;
+}
+function saveMessageDrafts(drafts) {
+  try {
+    localStorage.setItem(messageDraftStorageKey(),JSON.stringify(drafts));
+    messageDraftsCache=drafts;
+    return true;
+  } catch(error) {
+    console.error('[Sektor] Could not save a message draft.',error);
+    showError('Could not save your draft on this device.');
+    return false;
+  }
+}
+function persistCurrentMessageDraft() {
+  clearTimeout(messageDraftSaveTimer);
+  messageDraftSaveTimer=0;
+  if(!state.user||!activeMessageDraftContext)return;
+  const drafts=loadMessageDrafts();
+  const text=els.messageInput.value;
+  const reply=replyTo?{id:String(replyTo.id||''),name:String(replyTo.name||''),text:String(replyTo.text||'')}:null;
+  if(!text.trim()&&!reply) {
+    if(!Object.prototype.hasOwnProperty.call(drafts,activeMessageDraftContext)) {
+      setMessageDraftStatus('');
+      return;
+    }
+    delete drafts[activeMessageDraftContext];
+  } else drafts[activeMessageDraftContext]={text,reply,updatedAt:Date.now()};
+  if(saveMessageDrafts(drafts))setMessageDraftStatus(text.trim()||reply?'Draft saved on this device':'');
+}
+function queueCurrentMessageDraft() {
+  clearTimeout(messageDraftSaveTimer);
+  messageDraftSaveTimer=window.setTimeout(persistCurrentMessageDraft,180);
+}
+function clearMessageDraft(context,expectedText) {
+  if(!context||!state.user)return;
+  if(context===activeMessageDraftContext&&expectedText!==undefined&&els.messageInput.value!==expectedText)return;
+  const drafts=loadMessageDrafts();
+  const existing=drafts[context];
+  if(!existing||(expectedText!==undefined&&existing.text!==expectedText))return;
+  if(context===activeMessageDraftContext) {
+    clearTimeout(messageDraftSaveTimer);
+    messageDraftSaveTimer=0;
+  }
+  delete drafts[context];
+  if(saveMessageDrafts(drafts)&&context===activeMessageDraftContext)setMessageDraftStatus('');
+}
+function restoreCurrentMessageDraft() {
+  activeMessageDraftContext=messageDraftScope();
+  const draft=loadMessageDrafts()[activeMessageDraftContext];
+  els.messageInput.value=draft&&typeof draft.text==='string'?draft.text:'';
+  replyTo=draft&&draft.reply&&typeof draft.reply==='object'&&typeof draft.reply.name==='string'
+    ?{id:String(draft.reply.id||''),name:draft.reply.name,text:String(draft.reply.text||'')}:null;
+  const channel=state.server&&channels().find(item=>item.id===state.channel);
+  els.messageInput.placeholder=state.dmFriend?'Message @'+state.dmFriend.username:'Message #'+(channel?.name||'channel');
+  if(replyTo)els.messageInput.placeholder='Reply to '+replyTo.name+'…';
+  setMessageDraftStatus(draft?'Draft restored on this device':'');
+  autosizeMessageInput();
+}
+window.addEventListener('storage',event=>{
+  if(state.user&&event.key===messageDraftStorageKey())messageDraftsCache=null;
+});
+window.addEventListener('pagehide',persistCurrentMessageDraft);
 function selectMessages(channelId) {
+  closeMessageSearch();
+  resetPendingMessages();
+  persistCurrentMessageDraft();
+  clearTypingPresenceIfContextChanged();
+  updateChannelTypingIndicator();
   if (!channelId || !state.server) {
+    activeMessageDraftContext='';
+    setMessageDraftStatus('');
     stopNotificationRefresh();
     document.getElementById('notificationPanel').hidden = true;
     els.messages.hidden = false;
@@ -2716,6 +4164,9 @@ function selectMessages(channelId) {
   state.gameRef = state.gameHandler = null;
   const channel = channels().find(item => item && item.id === channelId);
   if (channel && channel.type === 'games') {
+    activeMessageDraftContext='';
+    replyTo=null;
+    setMessageDraftStatus('');
     stopNotificationRefresh();
     document.getElementById('notificationPanel').hidden = true;
     els.messages.hidden = true;
@@ -2725,6 +4176,9 @@ function selectMessages(channelId) {
     return;
   }
   if (channel?.type === 'notifications') {
+    activeMessageDraftContext='';
+    replyTo=null;
+    setMessageDraftStatus('');
     els.gamesPanel.hidden = true;
     els.messages.hidden = true;
     els.messageForm.hidden = true;
@@ -2734,6 +4188,7 @@ function selectMessages(channelId) {
     startNotificationRefresh();
     return;
   }
+  restoreCurrentMessageDraft();
   stopNotificationRefresh();
   document.getElementById('notificationPanel').hidden = true;
   els.gamesPanel.hidden = true;
@@ -2763,6 +4218,7 @@ function selectMessages(channelId) {
     if (item) item.remove();
     delete messageCache[snap.key];
     if (!els.messages.querySelector('.message')) els.messages.innerHTML = '<div class="empty-state">No messages yet. Say hello.</div>';
+    if(!els.chatSearchPanel.hidden)updateMessageSearch(false,false);
   };
   ref.on('child_added', addedHandler);
   ref.on('child_changed', changedHandler);
@@ -2799,12 +4255,118 @@ window.addEventListener('storage', event => {
   if (state.channel === changedChannel.id) selectMessages(state.channel);
   else refreshLocalChannelUnread(changedChannel);
 });
+function savedMessagesStorageKey() {
+  return 'vusSavedMessages_'+encodeURIComponent(String(state.user.key));
+}
+function loadSavedMessages() {
+  if(savedMessagesCache)return savedMessagesCache;
+  try {
+    const saved=JSON.parse(localStorage.getItem(savedMessagesStorageKey())||'[]');
+    savedMessagesCache=Array.isArray(saved)?saved.filter(item=>item&&typeof item.key==='string'):[];
+  } catch(error) {
+    console.warn('[Sektor] Could not read saved messages.',error);
+    savedMessagesCache=[];
+  }
+  return savedMessagesCache;
+}
+function saveMessageDescriptor(message) {
+  if(!message||!message.id||(!state.dmFriend&&!state.server))return null;
+  const isDm=!!state.dmFriend;
+  const channel=state.server?channels().find(item=>item.id===state.channel):null;
+  const scope=isDm?'dm:'+friendConversationId(state.dmFriend.key):'server:'+state.server.code+':'+state.channel;
+  const source=isDm?'DM with '+state.dmFriend.username:(state.server.name||'Server')+' · #'+(channel?.name||state.channel);
+  const preview=String(message.text||'').trim()||(message.image?'Image attachment':message.audioData?'Audio attachment':'File attachment');
+  return {
+    key:scope+':'+message.id,
+    messageId:String(message.id),
+    sender:String(message.name||'Unknown'),
+    source,
+    preview:preview.slice(0,1000),
+    timestamp:Number(message.ts)||Date.now(),
+    savedAt:Date.now()
+  };
+}
+function updateSavedMessageCount() {
+  if(!els.savedMessagesCount)return;
+  const count=loadSavedMessages().length;
+  els.savedMessagesCount.textContent=String(count);
+  els.savedMessagesCount.hidden=count===0;
+  els.savedMessagesToggle.setAttribute('aria-label','Saved messages on this device ('+count+')');
+}
+function persistSavedMessages(saved) {
+  localStorage.setItem(savedMessagesStorageKey(),JSON.stringify(saved));
+  savedMessagesCache=saved;
+  updateSavedMessageCount();
+}
+function updateMessageSaveButtons(savedKey,isSaved) {
+  els.messages.querySelectorAll('[data-action="save"]').forEach(button=>{
+    if(button.dataset.savedKey!==savedKey)return;
+    button.textContent=isSaved?'Saved':'Save';
+    button.setAttribute('aria-pressed',String(isSaved));
+  });
+}
+window.addEventListener('storage',event=>{
+  if(!state.user||event.key!==savedMessagesStorageKey())return;
+  savedMessagesCache=null;
+  const savedKeys=new Set(loadSavedMessages().map(item=>item.key));
+  els.messages.querySelectorAll('[data-action="save"]').forEach(button=>{
+    const isSaved=savedKeys.has(button.dataset.savedKey);
+    button.textContent=isSaved?'Saved':'Save';
+    button.setAttribute('aria-pressed',String(isSaved));
+  });
+  updateSavedMessageCount();
+});
+function toggleSavedMessage(message,button) {
+  const descriptor=saveMessageDescriptor(message);
+  if(!descriptor) {
+    showError('Could not save this message.');
+    return;
+  }
+  const saved=loadSavedMessages();
+  const existing=saved.some(item=>item.key===descriptor.key);
+  try {
+    persistSavedMessages(existing?saved.filter(item=>item.key!==descriptor.key):[...saved,descriptor]);
+    updateMessageSaveButtons(descriptor.key,!existing);
+    if(button)button.title=existing?'Save on this device':'Saved on this device';
+  } catch(error) {
+    console.error('[Sektor] Could not save this message on this device.',error);
+    showError('Could not save this message on this device.');
+  }
+}
+function renderSavedMessages() {
+  const saved=[...loadSavedMessages()].reverse();
+  els.modalTitle.textContent='Saved messages';
+  els.modalBody.innerHTML=saved.length
+    ? '<p class="saved-messages-note">Saved on this device only.</p><div class="saved-message-list">'+saved.map(item=>{
+      const savedAt=Number(item.savedAt)?new Date(Number(item.savedAt)).toLocaleString():'';
+      const messageAt=Number(item.timestamp)?new Date(Number(item.timestamp)).toLocaleString():'';
+      return '<article class="saved-message-row"><div><strong>'+esc(item.sender)+' · '+esc(item.source)+'</strong><small>'+esc(messageAt)+' · Saved '+esc(savedAt)+'</small><p>'+esc(item.preview)+'</p></div><button class="modal-secondary" type="button" data-remove-saved="'+esc(item.key)+'">Remove</button></article>';
+    }).join('')+'</div>'
+    : '<div class="saved-messages-note">No saved messages yet. Use Save on a message to keep it here.</div>';
+  els.modal.hidden=false;
+  els.modalBody.querySelectorAll('[data-remove-saved]').forEach(button=>button.onclick=()=>{
+    const savedKey=button.dataset.removeSaved;
+    try {
+      persistSavedMessages(loadSavedMessages().filter(item=>item.key!==savedKey));
+      updateMessageSaveButtons(savedKey,false);
+      renderSavedMessages();
+    } catch(error) {
+      console.error('[Sektor] Could not remove this saved message.',error);
+      showError('Could not remove this saved message.');
+    }
+  });
+}
+function openSavedMessages() {
+  renderSavedMessages();
+  els.modalClose.focus();
+}
 function renderMessage(message) {
   if (!isValidMessage(message)) return;
   const existing = [...els.messages.querySelectorAll('.message')].find(node => node.dataset.messageId === message.id);
   if (loadHiddenMessageIds().includes(message.id)) {
     if (existing) existing.remove();
     if (!els.messages.querySelector('.message')) els.messages.innerHTML = '<div class="empty-state">No messages yet. Say hello.</div>';
+    if(!els.chatSearchPanel.hidden)updateMessageSearch(false,false);
     return;
   }
   const wasAtBottom = els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight < 40;
@@ -2819,11 +4381,19 @@ function renderMessage(message) {
   const playableVideo = fileData && isSupportedVideo(message.fileType, message.fileName);
   const video = playableVideo ? '<video class="message-video" controls playsinline preload="metadata" src="' + esc(fileData) + '" aria-label="Video shared by ' + esc(message.name) + '"></video>' : '';
   const file = fileData && !playableVideo ? '<a class="message-file" href="' + esc(fileData) + '" download="' + esc(message.fileName || 'attachment') + '">Download ' + esc(message.fileName || 'attachment') + '</a>' : '';
-  const reply = message.replyTo ? '<div class="reply-preview">Replying to ' + esc(message.replyTo.name) + ': ' + esc(message.replyTo.text) + '</div>' : '';
+  const replyText=message.replyTo?'Replying to '+esc(message.replyTo.name)+': '+esc(String(message.replyTo.text||'').trim()||'Attachment'):'';
+  const reply=message.replyTo?(message.replyTo.id
+    ?'<button class="reply-preview" type="button" data-reply-id="'+esc(message.replyTo.id)+'" title="Jump to original message">'+replyText+'</button>'
+    :'<div class="reply-preview">'+replyText+'</div>'):'';
   const reactions = Object.entries(message.reactions || {}).map(([emoji, users]) => '<button class="reaction' + (users && users[state.user.key] ? ' active' : '') + '" data-emoji="' + esc(emoji) + '">' + esc(emoji) + ' ' + Object.keys(users || {}).length + '</button>').join('');
   const rank = rankForMember(message.key, message.name);
   const rankColor=rank&&typeof rank.color==='string'&&/^#[0-9a-f]{6}$/i.test(rank.color)?rank.color:'#9aa5b4';
   const rankBadge = rank ? '<span class="rank-badge" style="--rank-color:' + rankColor + '">' + esc(rank.name) + '</span>' : '';
+  const messageDate=new Date(message.ts||Date.now());
+  const copyAction=String(message.text||'').trim()?'<button data-action="copy" type="button">Copy</button>':'';
+  const savedDescriptor=saveMessageDescriptor(message);
+  const isSaved=!!savedDescriptor&&loadSavedMessages().some(saved=>saved.key===savedDescriptor.key);
+  const saveAction='<button data-action="save" data-saved-key="'+esc(savedDescriptor?.key||'')+'" type="button" aria-pressed="'+String(isSaved)+'" title="'+(isSaved?'Saved on this device':'Save on this device')+'">'+(isSaved?'Saved':'Save')+'</button>';
   const ownMessage = String(message.key) === String(state.user.key);
   const messageTags = ownMessage
     ? {...(message.serverTags || {}),...(state.user.serverTags || {})}
@@ -2837,8 +4407,10 @@ function renderMessage(message) {
     return '<span class="server-tag-badge server-tag-style-' + tag.style + ' server-tag-shape-' + tag.shape + '" style="--server-tag-text:' + tag.textColor + ';--server-tag-bg:' + tag.backgroundColor + ';--server-tag-border:' + tag.borderColor + '" title="From ' + esc(serverName) + '">' + image + (tag.emoji ? esc(tag.emoji) + ' ' : '') + esc(tag.name) + '</span>';
   }).join('');
   const canModerateMessages=hasServerPermission('manageMessages');
-  item.innerHTML = avatarMarkup({name:message.name,avatar:message.avatar}, 'message-avatar') + '<div class="message-content"><div class="message-head"><span class="message-name">' + esc(message.name) + '</span>' + rankBadge + serverTagBadges + '<span class="message-time">' + new Date(message.ts || Date.now()).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) + (message.edited ? ' · edited' : '') + '</span></div>' + reply + '<div class="message-text">' + esc(message.text) + '</div>' + image + video + file + '<div class="reaction-list">' + reactions + '</div><div class="message-actions"><button data-action="react">☺ React</button><button data-action="reply">↩ Reply</button>' + (ownMessage ? '<button data-action="edit">Edit</button>' : '') + (ownMessage||canModerateMessages ? '<button data-action="delete">Delete</button>' : '<button data-action="hide">Hide</button>') + '</div></div>';
+  item.innerHTML = avatarMarkup({name:message.name,avatar:message.avatar}, 'message-avatar') + '<div class="message-content"><div class="message-head"><span class="message-name">' + esc(message.name) + '</span>' + rankBadge + serverTagBadges + '<span class="message-time" title="' + esc(messageDate.toLocaleString()) + '">' + messageDate.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}) + (message.edited ? ' · edited' : '') + '</span></div>' + reply + '<div class="message-text">' + esc(message.text) + '</div>' + image + video + file + '<div class="reaction-list">' + reactions + '</div><div class="message-actions"><button data-action="react">☺ React</button><button data-action="reply">↩ Reply</button>' + copyAction + saveAction + (ownMessage ? '<button data-action="edit">Edit</button>' : '') + (ownMessage||canModerateMessages ? '<button data-action="delete">Delete</button>' : '<button data-action="hide">Hide</button>') + '</div></div>';
   const nameElement=item.querySelector('.message-name');
+  attachProfileTrigger(nameElement,message.key,{name:message.name,avatar:message.avatar,bio:message.bio});
+  applyEquippedChatName(nameElement,message.key);
   if (rank&&nameElement) {nameElement.classList.add('message-name-role');nameElement.style.setProperty('--rank-color',rankColor);}
   if (currentServerTag && nameElement) {
     nameElement.dataset.serverNameStyle = currentServerTag.usernameStyle;
@@ -2879,6 +4451,10 @@ function renderMessage(message) {
   item.querySelectorAll('.reaction').forEach(button => button.onclick = () => toggleReaction(message, button.dataset.emoji));
   item.querySelector('[data-action="react"]').onclick = event => openReactionPicker(event, item, message);
   item.querySelector('[data-action="reply"]').onclick = () => startReply(message);
+  item.querySelector('[data-reply-id]')?.addEventListener('click',event=>jumpToReply(event.currentTarget.dataset.replyId,event.currentTarget));
+  item.querySelector('[data-action="save"]').onclick = event => toggleSavedMessage(message,event.currentTarget);
+  const copyButton=item.querySelector('[data-action="copy"]');
+  if(copyButton)copyButton.onclick=()=>copyMessageText(message,copyButton);
   const editButton = item.querySelector('[data-action="edit"]');
   if (editButton) editButton.onclick = () => startEdit(item, message);
   const deleteButton = item.querySelector('[data-action="delete"]');
@@ -2888,7 +4464,24 @@ function renderMessage(message) {
   else if (hideButton) hideButton.onclick = () => hideMessage(item, message);
   if (existing) existing.replaceWith(item);
   else els.messages.appendChild(item);
-  if (!existing && wasAtBottom) els.messages.scrollTop = els.messages.scrollHeight;
+  if (!existing && wasAtBottom) {
+    els.messages.scrollTop = els.messages.scrollHeight;
+    resetPendingMessages();
+  } else if (!existing) {
+    pendingMessageCount+=1;
+    renderPendingMessages();
+  }
+  if(!els.chatSearchPanel.hidden)updateMessageSearch(false,false);
+}
+async function copyMessageText(message,button) {
+  try{
+    await copyTextToClipboard(String(message.text||''));
+    if(button.isConnected)button.textContent='Copied';
+    setTimeout(()=>{if(button.isConnected)button.textContent='Copy';},1500);
+  }catch(error){
+    console.error('[Sektor] Could not copy message text.',error);
+    if(button.isConnected)button.textContent='Copy failed';
+  }
 }
 function hideMessage(item, message) {
   if (!state.server || String(message.key) === String(state.user.key) || !message.id) return;
@@ -2898,12 +4491,66 @@ function hideMessage(item, message) {
     if (!hiddenIds.includes(message.id)) localStorage.setItem(key, JSON.stringify([...hiddenIds, message.id]));
     item.remove();
     if (!els.messages.querySelector('.message')) els.messages.innerHTML = '<div class="empty-state">No messages yet. Say hello.</div>';
+    if(!els.chatSearchPanel.hidden)updateMessageSearch(false,false);
   } catch (error) {
     showError('Could not hide that message on this device.');
   }
 }
 function openReactionPicker(event, item, message) { event.stopPropagation(); document.querySelectorAll('.reaction-picker').forEach(picker => picker.remove()); const picker = document.createElement('div'); picker.className = 'reaction-picker'; REACTION_EMOJIS.forEach(emoji => { const button = document.createElement('button'); button.type = 'button'; button.textContent = emoji; button.title = 'React ' + emoji; button.onclick = async pickerEvent => { pickerEvent.stopPropagation(); picker.remove(); await toggleReaction(message, emoji); }; picker.appendChild(button); }); item.style.position = 'relative'; item.appendChild(picker); picker.style.left = '48px'; picker.style.bottom = '32px'; }
-function startReply(message) { replyTo = {id:message.id || '', name:message.name, text:message.text}; els.messageInput.placeholder = 'Reply to ' + message.name + '…'; els.messageInput.focus(); }
+function startReply(message) { replyTo = {id:message.id || '', name:message.name, text:message.text}; els.messageInput.placeholder = 'Reply to ' + message.name + '…'; persistCurrentMessageDraft(); els.messageInput.focus(); }
+function showReplyJumpNotice(message) {
+  let notice=els.messages.querySelector('.reply-jump-notice');
+  if(!notice) {
+    notice=document.createElement('div');
+    notice.className='reply-jump-notice';
+    notice.setAttribute('role','status');
+    els.messages.prepend(notice);
+  }
+  notice.textContent=message;
+  clearTimeout(notice.dismissTimer);
+  notice.dismissTimer=window.setTimeout(()=>notice.remove(),3500);
+}
+async function jumpToReply(messageId,button) {
+  const id=String(messageId||'');
+  if(!id)return;
+  const server=state.server;
+  const channel=state.channel;
+  const friendKey=state.dmFriend?.key||'';
+  let target=[...els.messages.querySelectorAll('.message')].find(item=>item.dataset.messageId===id);
+  if(!target) {
+    try {
+      let value=null;
+      if(state.dmFriend) {
+        const snapshot=await db.ref('dms/'+friendConversationId(friendKey)+'/messages/'+id).get();
+        value=snapshot.val();
+      } else if(server?.localOnly) {
+        const messages=JSON.parse(localStorage.getItem('vusMessages_'+server.code+'_'+safe(channel))||'[]');
+        value=messages.find(message=>String(message.id)===id)||null;
+      } else if(server) {
+        const snapshot=await db.ref('serverMessages/'+server.code+'/'+safe(channel)+'/'+id).get();
+        value=snapshot.val();
+      }
+      if(state.server?.code!==server?.code||state.channel!==channel||(state.dmFriend?.key||'')!==friendKey)return;
+      if(value)renderMessage({...value,id,key:value.key||value.fromAccountKey||value.senderKey});
+    } catch(error) {
+      console.error('[Sektor] Could not load the original reply message.',error);
+      showReplyJumpNotice('Could not load the original message.');
+      return;
+    }
+    target=[...els.messages.querySelectorAll('.message')].find(item=>item.dataset.messageId===id);
+  }
+  if(!target) {
+    showReplyJumpNotice('The original message is no longer available.');
+    return;
+  }
+  const behavior=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth';
+  target.scrollIntoView({block:'center',behavior});
+  target.tabIndex=-1;
+  target.focus({preventScroll:true});
+  target.classList.add('reply-target-flash');
+  window.setTimeout(()=>target.classList.remove('reply-target-flash'),1800);
+  if(button)button.title='Jumped to original message';
+}
 function messageRef(message, server = state.server, channelId = state.channel) { return db.ref('serverMessages/' + server.code + '/' + safe(channelId) + '/' + message.id); }
 async function saveMessage(message, updates) {
   if (state.dmFriend) {
@@ -3514,19 +5161,24 @@ function renderMembers(data) {
   Object.values(state.serverPresence||{}).forEach(member=>{
     if (member&&typeof member==='object') membersByKey.set(member.key||member.name,{...membersByKey.get(member.key)||{},...member,key:member.key||member.name});
   });
-  const members=[...membersByKey.values()].map(member=>({...member,online:!!state.serverPresence[member.key]}))
-    .sort((first,second)=>Number(second.online)-Number(first.online)||String(first.name||'').localeCompare(String(second.name||'')));
+  const typingContext=typingContextForCurrentView();
+  const members=[...membersByKey.values()].map(member=>{
+    const status=presenceStatusFor(member.key,typingContext);
+    return {...member,status,online:status!=='offline'};
+  }).sort((first,second)=>Number(second.online)-Number(first.online)||String(first.name||'').localeCompare(String(second.name||'')));
   state.serverMembers=Object.fromEntries(members.map(member=>[member.key||member.name,member]));
   els.memberCount.textContent=members.length;
   els.membersList.innerHTML='';
   members.forEach(member=>{
     const row=document.createElement('div');
-    row.className='member '+(member.online?'online':'offline');
+    row.className='member '+(member.online?'online':'offline')+' presence-'+member.status;
     const rank=rankForMember(member.key,member.name);
     const rankText=rank?'<span class="rank-badge" style="--rank-color:'+esc(rank.color||'#9aa5b4')+'">'+esc(rank.name)+'</span>':'Member';
-    const statusText=member.online?'Online':'Offline';
+    const statusText=presenceStatusLabel(member.status);
     row.setAttribute('aria-label',(member.name||'Member')+' · '+statusText);
-    row.innerHTML=avatarMarkup(member,'member-avatar')+'<div class="member-copy"><div class="member-heading"><span class="member-name">'+esc(member.name||'Member')+'</span><span class="member-status '+(member.online?'is-online':'is-offline')+'">'+statusText+'</span></div><div class="member-rank">'+rankText+'</div></div>';
+    row.innerHTML=avatarMarkup(member,'member-avatar')+'<div class="member-copy"><div class="member-heading"><span class="member-name">'+esc(member.name||'Member')+'</span><span class="member-status is-'+member.status+'">'+statusText+'</span></div><div class="member-rank">'+rankText+'</div></div>';
+    attachProfileTrigger(row,member.key,member);
+    applyEquippedChatName(row.querySelector('.member-name'),member.key);
     els.membersList.appendChild(row);
   });
 }
@@ -3963,6 +5615,7 @@ async function leaveCurrentServer(server) {
     }
     els.serverName.textContent = 'Select a server';
     els.serverCode.textContent = '';
+    els.copyServerInvite.hidden=true;els.copyInviteStatus.textContent='';
     els.serverSettings.hidden = true;
     els.editModeBtn.hidden = true;
     els.textChannels.replaceChildren();
@@ -3988,17 +5641,54 @@ function openServerSettings() {
     return;
   }
   els.modalTitle.textContent = 'Customize server';
-  els.modalBody.innerHTML = '<label class="modal-label" for="settingsServerName">Server name</label><input id="settingsServerName" class="modal-input" maxlength="32"><label class="modal-label" for="settingsDescription">Description</label><input id="settingsDescription" class="modal-input" maxlength="80" placeholder="What is this server about?"><label class="modal-label" for="settingsAccent">Accent color</label><input id="settingsAccent" class="modal-color" type="color"><label class="modal-label" for="settingsIcon">Server icon</label><input id="settingsIcon" class="profile-file" type="file" accept="image/*"><div id="modalError" class="error"></div><button id="saveServerSettings" class="primary-btn">Save changes</button><hr><button id="deleteServer" class="modal-danger" type="button">Delete server</button>';
+  els.modalBody.innerHTML = '<div class="server-settings-tabs" role="tablist"><button type="button" class="active" data-server-tab="overview">Overview</button><button type="button" data-server-tab="appearance">Appearance</button><button type="button" data-server-tab="community">Community</button><button type="button" data-server-tab="safety">Safety</button></div><div class="server-settings-preview"><div id="serverSettingsPreviewBanner" class="server-settings-preview-banner"></div><div class="server-settings-preview-body"><span id="serverSettingsPreviewIcon"></span><div><strong id="serverSettingsPreviewName"></strong><small id="serverSettingsPreviewDescription"></small></div></div></div><div class="server-settings-pages"><section data-server-page="overview"><label class="modal-label" for="settingsServerName">Server name</label><input id="settingsServerName" class="modal-input" maxlength="32"><label class="modal-label" for="settingsDescription">Description</label><textarea id="settingsDescription" class="modal-input server-settings-description" maxlength="160" rows="3" placeholder="What is this server about?"></textarea><label class="modal-label" for="settingsWelcome">Welcome message</label><textarea id="settingsWelcome" class="modal-input server-settings-description" maxlength="240" rows="3" placeholder="Shown to members when they join"></textarea></section><section data-server-page="appearance" hidden><label class="modal-label" for="settingsAccent">Accent color</label><input id="settingsAccent" class="modal-color" type="color"><label class="modal-label" for="settingsIcon">Server icon</label><input id="settingsIcon" class="profile-file" type="file" accept="image/*"><label class="modal-label" for="settingsBanner">Server banner</label><input id="settingsBanner" class="profile-file" type="file" accept="image/*"><label class="modal-label" for="settingsBannerPosition">Banner position</label><select id="settingsBannerPosition" class="modal-input"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></section><section data-server-page="community" hidden><label class="server-settings-toggle"><span><strong>Public discovery</strong><small>Allow this server to appear in discovery</small></span><input id="settingsVisibility" type="checkbox"></label><label class="server-settings-toggle"><span><strong>Join approval</strong><small>Review members before they can enter</small></span><input id="settingsJoinApproval" type="checkbox"></label><label class="server-settings-toggle"><span><strong>All-message notifications</strong><small>Notify members for regular server messages</small></span><input id="settingsNotifications" type="checkbox"></label><label class="modal-label" for="settingsSlowmode">Channel slowmode</label><select id="settingsSlowmode" class="modal-input"><option value="0">Off</option><option value="5">5 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option></select></section><section data-server-page="safety" hidden><label class="server-settings-toggle"><span><strong>Age-restricted community</strong><small>Mark the server as mature or 18+</small></span><input id="settingsNsfw" type="checkbox"></label><label class="server-settings-toggle"><span><strong>Invite-only joins</strong><small>Require an invite code for every join</small></span><input id="settingsInviteOnly" type="checkbox"></label><div class="server-settings-stat-grid"><div><strong id="serverSettingsMemberCount">0</strong><small>Members</small></div><div><strong id="serverSettingsChannelCount">0</strong><small>Channels</small></div><div><strong id="serverSettingsRoleCount">0</strong><small>Ranks</small></div></div></section></div><div id="modalError" class="error"></div><div class="server-settings-actions"><button id="saveServerSettings" class="primary-btn">Save changes</button><button id="deleteServer" class="modal-danger" type="button">Delete server</button></div>';
   if (!isServerOwner()) document.getElementById('deleteServer').hidden=true;
   const nameInput = document.getElementById('settingsServerName');
   const descriptionInput = document.getElementById('settingsDescription');
   const accentInput = document.getElementById('settingsAccent');
+  const welcomeInput=document.getElementById('settingsWelcome');
+  const bannerPositionInput=document.getElementById('settingsBannerPosition');
+  const visibilityInput=document.getElementById('settingsVisibility');
+  const joinApprovalInput=document.getElementById('settingsJoinApproval');
+  const notificationsInput=document.getElementById('settingsNotifications');
+  const slowmodeInput=document.getElementById('settingsSlowmode');
+  const nsfwInput=document.getElementById('settingsNsfw');
+  const inviteOnlyInput=document.getElementById('settingsInviteOnly');
   nameInput.value = server.name || '';
   descriptionInput.value = server.description || '';
+  welcomeInput.value=server.welcomeMessage||'';
   accentInput.value = server.accent || '#5865f2';
+  bannerPositionInput.value=['left','center','right'].includes(server.bannerPosition)?server.bannerPosition:'center';
+  visibilityInput.checked=server.visibility==='public';
+  joinApprovalInput.checked=server.joinApproval===true;
+  notificationsInput.checked=server.defaultNotifications!==false;
+  slowmodeInput.value=String(Math.max(0,Math.min(60,Number(server.slowmode||0))));
+  nsfwInput.checked=server.nsfw===true;
+  inviteOnlyInput.checked=server.inviteOnly===true;
   let icon = server.icon || '';
+  let banner=server.banner||'';
   let iconReadVersion = 0;
   let iconReadPromise = Promise.resolve(true);
+  let bannerReadPromise=Promise.resolve(true);
+  document.querySelectorAll('[data-server-tab]').forEach(tab=>{
+    tab.onclick=()=>{
+      document.querySelectorAll('[data-server-tab]').forEach(item=>item.classList.toggle('active',item===tab));
+      document.querySelectorAll('[data-server-page]').forEach(page=>{page.hidden=page.dataset.serverPage!==tab.dataset.serverTab;});
+    };
+  });
+  const updateServerPreview=()=>{
+    const name=nameInput.value.trim()||server.name||'Server';
+    document.getElementById('serverSettingsPreviewName').textContent=name;
+    document.getElementById('serverSettingsPreviewDescription').textContent=descriptionInput.value.trim()||'A Sektor community';
+    const previewIcon=document.getElementById('serverSettingsPreviewIcon');
+    previewIcon.innerHTML=icon?'<img src="'+esc(icon)+'" alt="">':esc(name.slice(0,2).toUpperCase());
+    const previewBanner=document.getElementById('serverSettingsPreviewBanner');
+    previewBanner.style.setProperty('--server-preview-accent',accentInput.value);
+    previewBanner.style.backgroundImage=banner?'linear-gradient(rgba(5,10,18,.12),rgba(5,10,18,.42)),url('+banner+')':'';
+    previewBanner.style.backgroundSize='cover';
+    previewBanner.style.backgroundPosition=bannerPositionInput.value+' 50%';
+  };
+  [nameInput,descriptionInput,accentInput,bannerPositionInput].forEach(input=>input.addEventListener('input',updateServerPreview));
   document.getElementById('settingsIcon').onchange = event => {
     const file = event.target.files[0];
     if (!file) return;
@@ -4026,18 +5716,54 @@ function openServerSettings() {
     }).then(result => {
       if (readVersion !== iconReadVersion) return false;
       icon = result;
+      updateServerPreview();
       return true;
     }).catch(readError => {
       if (readVersion === iconReadVersion) error.textContent = readError.message || 'Could not read the server icon.';
       return false;
     });
   };
+  document.getElementById('settingsBanner').onchange=event=>{
+    const file=event.target.files[0];
+    if(!file)return;
+    if(file.size>2*1024*1024){document.getElementById('modalError').textContent='Choose a banner under 2 MB.';bannerReadPromise=Promise.resolve(false);return;}
+    if(!file.type.startsWith('image/')){document.getElementById('modalError').textContent='Choose an image file for the server banner.';bannerReadPromise=Promise.resolve(false);return;}
+    document.getElementById('modalError').textContent='';
+    bannerReadPromise=new Promise(resolve=>{
+      const reader=new FileReader();
+      reader.onload=()=>{
+        banner=typeof reader.result==='string'?reader.result:'';
+        updateServerPreview();
+        resolve(!!banner);
+      };
+      reader.onerror=()=>resolve(false);
+      reader.readAsDataURL(file);
+    });
+  };
+  document.getElementById('serverSettingsMemberCount').textContent=String(Object.keys(server.members||{}).length||Object.keys(state.serverMembers||{}).length||0);
+  document.getElementById('serverSettingsChannelCount').textContent=String(Object.keys(server.channels||{}).length||0);
+  document.getElementById('serverSettingsRoleCount').textContent=String(Object.keys(server.ranks||{}).length||0);
+  updateServerPreview();
   document.getElementById('saveServerSettings').onclick = async () => {
     if (!hasServerPermission('manageServer')||state.server?.code!==server.code) return;
     const name = nameInput.value.trim();
     if (!name) { document.getElementById('modalError').textContent = 'Enter a server name.'; return; }
-    if (!(await iconReadPromise)) return;
-    const updates = {name:name.slice(0,32),description:descriptionInput.value.trim().slice(0,80),accent:accentInput.value,icon};
+    if (!(await iconReadPromise)||!(await bannerReadPromise)) return;
+    const updates={
+      name:name.slice(0,32),
+      description:descriptionInput.value.trim().slice(0,160),
+      welcomeMessage:welcomeInput.value.trim().slice(0,240),
+      accent:accentInput.value,
+      icon,
+      banner,
+      bannerPosition:['left','center','right'].includes(bannerPositionInput.value)?bannerPositionInput.value:'center',
+      visibility:visibilityInput.checked?'public':'private',
+      joinApproval:joinApprovalInput.checked,
+      defaultNotifications:notificationsInput.checked,
+      slowmode:Math.max(0,Math.min(60,Number(slowmodeInput.value)||0)),
+      nsfw:nsfwInput.checked,
+      inviteOnly:inviteOnlyInput.checked
+    };
     try {
       if (server.localOnly) {
         Object.assign(server, updates);
@@ -4114,9 +5840,68 @@ async function deleteServer(server) {
   els.channelTopic.textContent = '';
   els.channelPermission.textContent = '';
 }
-function clearServer() { els.serverName.textContent = 'Select a server'; els.serverCode.textContent = ''; els.textChannels.innerHTML = ''; els.voiceChannels.innerHTML = ''; els.messages.innerHTML = '<div class="empty-state">Create or select a server to begin.</div>'; }
+function clearServer() {
+  closeMessageSearch();
+  resetPendingMessages();
+  clearTypingPresence();
+  activeMessageDraftContext='';
+  setMessageDraftStatus('');
+  state.channel='';
+  unreadChannels={};
+  updateUnreadChannelCount();
+  els.appView.classList.add('no-server');
+  els.serverName.textContent='Select a server';
+  els.serverCode.textContent='';
+  els.copyServerInvite.hidden=true;
+  els.copyInviteStatus.textContent='';
+  els.serverSettings.hidden=true;
+  els.editModeBtn.hidden=true;
+  els.textChannelsLabel.hidden=true;
+  els.textChannels.hidden=true;
+  els.voiceChannelsLabel.hidden=true;
+  els.voiceChannels.hidden=true;
+  els.voiceMembers.hidden=true;
+  els.voiceControls.hidden=true;
+  els.textChannels.replaceChildren();
+  els.voiceChannels.replaceChildren();
+  els.ownerTools.hidden=true;
+  els.friendHome.hidden=true;
+  els.announcement.hidden=true;
+  els.ownerComposer.hidden=true;
+  els.serverPoll.hidden=true;
+  els.rankChoicePanel.hidden=true;
+  document.getElementById('notificationPanel').hidden=true;
+  els.videoStage.hidden=true;
+  els.gamesPanel.hidden=true;
+  els.membersList.replaceChildren();
+  els.memberCount.textContent='0';
+  els.channelHash.textContent='';
+  els.channelName.textContent='Welcome to Sektor';
+  els.channelTopic.textContent='Create or join a server to start chatting.';
+  els.channelPermission.textContent='';
+  els.typingIndicator.hidden=true;
+  els.dmPresenceStatus.hidden=true;
+  els.savedMessagesToggle.hidden=true;
+  els.chatSearchToggle.hidden=true;
+  els.chatSearchPanel.hidden=true;
+  els.jumpToLatest.hidden=true;
+  els.messages.hidden=false;
+  els.messages.innerHTML='<div class="empty-state"><div class="empty-server-content"><div class="empty-server-mark" aria-hidden="true">S</div><h2>Welcome to Sektor</h2><p>Create a server or join one with an invite to start chatting.</p><div class="empty-server-actions"><button id="emptyCreateServer" class="empty-server-primary" type="button">＋ Create a server</button><button id="emptyJoinServer" class="empty-server-secondary" type="button">↗ Join with invite</button></div></div></div>';
+  els.messageForm.hidden=true;
+  els.messageInput.placeholder='Select a server to begin';
+  els.messages.querySelector('#emptyCreateServer').onclick=openCreateServerModal;
+  els.messages.querySelector('#emptyJoinServer').onclick=()=>openJoinServerModal();
+}
 
 els.loginTab.onclick = () => { signupMode = false; els.loginTab.classList.add('active'); els.signupTab.classList.remove('active'); els.authSubmit.textContent = 'Log in'; };
+els.copyServerInvite.addEventListener('click',copyServerInvite);
+els.jumpToLatest.addEventListener('click',()=>{
+  els.messages.scrollTop=els.messages.scrollHeight;
+  resetPendingMessages();
+});
+els.messages.addEventListener('scroll',()=>{
+  if(els.messages.scrollHeight-els.messages.scrollTop-els.messages.clientHeight<40)resetPendingMessages();
+});
 els.logout.addEventListener('click', openProfileModal);
 els.youtubeOpenBtn.onclick = () => { els.youtubePopup.hidden = false; };
 sektorMusicInput.onchange = () => {
@@ -4221,6 +6006,11 @@ els.signupTab.onclick = () => { signupMode = true; els.signupTab.classList.add('
 els.authSubmit.onclick = auth; els.password.onkeydown = event => { if (event.key === 'Enter') auth(); }; els.newServer.onclick = openCreateServerModal; els.joinServer.onclick = openJoinServerModal;
 els.messageForm.onsubmit=async event=>{
   event.preventDefault();
+  const draftContext=activeMessageDraftContext||messageDraftScope();
+  const submittedDraft=els.messageInput.value;
+  const submittedServer=state.server;
+  const submittedChannel=state.channel;
+  persistCurrentMessageDraft();
   const text=els.messageInput.value.trim();
   const channel=channels().find(item=>item.id===state.channel);
   if (!state.server || !channel) return;
@@ -4237,6 +6027,8 @@ els.messageForm.onsubmit=async event=>{
       const messages=JSON.parse(localStorage.getItem(key)||'[]');
       payload.ts=Date.now();messages.push(payload);localStorage.setItem(key,JSON.stringify(messages));renderMessage(payload);
     } else await db.ref('serverMessages/'+state.server.code+'/'+safe(state.channel)).push(payload);
+    clearMessageDraft(draftContext,submittedDraft);
+    if(state.server?.code!==submittedServer?.code||state.channel!==submittedChannel||activeMessageDraftContext!==draftContext||els.messageInput.value!==submittedDraft)return;
     els.messageInput.value='';autosizeMessageInput();pendingImage='';replyTo=null;
     els.messageInput.placeholder='Message #'+(channel.name||'channel');
     els.imageInput.value='';els.imageButton.textContent='＋';els.mentionSuggestions.hidden=true;
@@ -4258,8 +6050,25 @@ const publishAnnouncementOnEnter = event => {
 };
 els.announcementInput.addEventListener('keydown', publishAnnouncementOnEnter);
 document.getElementById('announcementTag').addEventListener('keydown', publishAnnouncementOnEnter);
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !document.getElementById('announcementComposeModal').hidden) closeAnnouncementComposer();
+els.chatSearchToggle.addEventListener('click',()=>els.chatSearchPanel.hidden?openMessageSearch():closeMessageSearch(true));
+els.markAllReadBtn.addEventListener('click',markAllChannelsRead);
+els.savedMessagesToggle.addEventListener('click',openSavedMessages);
+els.chatSearchInput.addEventListener('input',()=>updateMessageSearch(true,true));
+els.chatSearchInput.addEventListener('keydown',event=>{
+  if(event.key==='Enter'){event.preventDefault();stepMessageSearch(event.shiftKey?-1:1);}
+  else if(event.key==='Escape'){event.preventDefault();closeMessageSearch(true);}
+});
+els.chatSearchPrevious.addEventListener('click',()=>stepMessageSearch(-1));
+els.chatSearchNext.addEventListener('click',()=>stepMessageSearch(1));
+els.chatSearchClose.addEventListener('click',()=>closeMessageSearch(true));
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!els.chatSearchPanel.hidden){closeMessageSearch(true);return;}
+  if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='f'&&!event.altKey&&els.modal.hidden&&document.getElementById('announcementComposeModal').hidden){
+    event.preventDefault();
+    openMessageSearch();
+    return;
+  }
+  if(event.key==='Escape'&&!document.getElementById('announcementComposeModal').hidden)closeAnnouncementComposer();
 });
 els.muteVoice.onclick = () => { if (!state.localStream) return; const track = state.localStream.getAudioTracks()[0]; if (!track) return; track.enabled = !track.enabled; els.muteVoice.textContent = track.enabled ? 'Mute' : 'Unmute'; els.popupMuteBtn.textContent = track.enabled ? 'Mute' : 'Unmute'; };
 window.addEventListener('pagehide',()=>{
@@ -4350,6 +6159,11 @@ els.messageForm.onsubmit=async event=>{
   autosizeMessageInput();
 };
 els.messageInput.addEventListener('input',autosizeMessageInput);
+els.messageInput.addEventListener('input',handleMessageTyping);
+els.messageInput.addEventListener('input',queueCurrentMessageDraft);
+els.messageInput.addEventListener('blur',clearTypingPresence);
+els.messageInput.addEventListener('blur',persistCurrentMessageDraft);
+els.messageForm.addEventListener('submit',clearTypingPresence,true);
 els.messageInput.addEventListener('keydown',event=>{
   if (event.key==='Enter'&&!event.shiftKey&&!event.isComposing) {
     event.preventDefault();
@@ -4465,12 +6279,12 @@ els.addChannel.onclick = openAddChannelModal;
     const friends = state.friends || [];
     const content = view === 'pending'
       ? pending.map(request => '<div class="friend-home-row"><span class="friend-nav-avatar">' + esc((request.fromUsername || '?').slice(0,2).toUpperCase()) + '</span><span class="friend-home-row-copy"><strong class="friend-home-row-name">' + esc(request.fromUsername || 'Friend request') + '</strong><small class="friend-home-row-status">Incoming friend request</small></span><button class="friend-home-add" type="button" data-request-key="' + esc(request.key) + '">Accept</button></div>').join('')
-      : friends.map(friend => '<button class="friend-home-row" type="button" data-friend-key="' + esc(friend.key) + '">' + friendAvatarMarkup(friend) + '<span class="friend-home-row-copy"><strong class="friend-home-row-name">' + esc(friend.username) + '</strong><small class="friend-home-row-status">Friend</small></span></button>').join('');
+      : friends.map(friend => { const status=presenceStatusFor(friend.key); return '<button class="friend-home-row" type="button" data-friend-key="' + esc(friend.key) + '">' + friendAvatarMarkup(friend) + '<span class="friend-home-row-copy"><strong class="friend-home-row-name">' + esc(friend.username) + '</strong><small class="friend-home-row-status is-'+status+'">' + presenceStatusLabel(status) + '</small></span></button>'; }).join('');
     els.friendHome.innerHTML = '<div class="friend-home-header"><div><div class="friend-home-title">Friends</div><div class="friend-home-subtitle">Your friends, requests, and private conversations.</div></div><button class="friend-home-add" type="button" data-friend-action="add">Add Friend</button></div><nav class="friend-tabs" aria-label="Friends views"><button class="friend-tab ' + (view === 'all' ? 'active' : '') + '" type="button" data-friend-view="all">All</button><button class="friend-tab ' + (view === 'pending' ? 'active' : '') + '" type="button" data-friend-view="pending">Pending' + (pending.length ? ' (' + pending.length + ')' : '') + '</button><button class="friend-tab ' + (view === 'add' ? 'active' : '') + '" type="button" data-friend-view="add">Add Friend</button></nav>' + (view === 'add' ? '<div class="friend-home-section-title">Find someone</div><div class="friend-home-empty">Search for a username or six-digit ID to send a friend request.</div>' : '<div class="friend-home-section-title">' + (view === 'pending' ? 'Pending requests' : 'Your friends') + '</div><div class="friend-home-list">' + (content || '<div class="friend-home-empty">' + (view === 'pending' ? 'No pending requests.' : 'You do not have any friends yet.') + '</div>') + '</div>');
     if (view === 'all') {
-      const online = Object.values(state.onlineUsers || {}).filter(person => person && person.key).sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-      const onlineRows = online.map(person => '<div class="friend-home-row">' + friendAvatarMarkup({username:person.name,avatar:person.avatar}) + '<span class="friend-home-row-copy"><strong class="friend-home-row-name">' + esc(person.name || 'Unknown') + '</strong><small class="friend-home-row-status">Online now</small></span></div>').join('');
-      const onlineSection = '<div class="friend-home-section-title">Online now (' + online.length + ')</div><div class="friend-home-list">' + (onlineRows || '<div class="friend-home-empty">Nobody is online right now.</div>') + '</div>';
+      const online = Object.values(state.onlineUsers || {}).filter(person => person && person.key).sort((a,b)=>Number(a.status==='away')-Number(b.status==='away')||String(a.name||'').localeCompare(String(b.name||'')));
+      const onlineRows = online.map(person => { const status=presenceStatusFor(person.key); return '<div class="friend-home-row">' + friendAvatarMarkup({username:person.name,avatar:person.avatar}) + '<span class="friend-home-row-copy"><strong class="friend-home-row-name">' + esc(person.name || 'Unknown') + '</strong><small class="friend-home-row-status is-'+status+'">' + presenceStatusLabel(status) + '</small></span></div>'; }).join('');
+      const onlineSection = '<div class="friend-home-section-title">Online &amp; away (' + online.length + ')</div><div class="friend-home-list">' + (onlineRows || '<div class="friend-home-empty">Nobody has Sektor open right now.</div>') + '</div>';
       els.friendHome.querySelector('.friend-tabs').insertAdjacentHTML('afterend', onlineSection);
     }
     els.friendHome.querySelectorAll('[data-friend-view]').forEach(button => { button.onclick = () => renderFriendsHome(button.dataset.friendView); });
@@ -4508,6 +6322,31 @@ els.addChannel.onclick = openAddChannelModal;
   };
   els.addChannel.onclick=openAddChannelModal;
 
+  const hangoutLink=document.getElementById('hangoutPageLink');
+  const hangoutExperience=document.getElementById('hangoutExperience');
+  const hangoutFrame=document.getElementById('hangoutExperienceFrame');
+  const closeHangoutExperience=()=>{
+    if(!hangoutExperience||!hangoutFrame)return;
+    hangoutExperience.hidden=true;
+    hangoutFrame.src='about:blank';
+  };
+  document.getElementById('hangoutExperienceClose')?.addEventListener('click',closeHangoutExperience);
+  window.addEventListener('message',event=>{
+    if(event.origin!==window.location.origin||event.source!==hangoutFrame?.contentWindow||event.data?.type!=='closeSektorHangout')return;
+    closeHangoutExperience();
+  });
+  if(hangoutLink&&hangoutExperience&&hangoutFrame)hangoutLink.addEventListener('click',event=>{
+    event.preventDefault();
+    const url=new URL(hangoutLink.href,window.location.href);
+    if(state.server){
+      url.searchParams.set('server',state.server.code);
+      if(state.server.name)url.searchParams.set('name',state.server.name);
+    }
+    url.searchParams.set('embed','sektor');
+    hangoutExperience.hidden=false;
+    hangoutFrame.src=url.href;
+  });
+
   const renameChannelOwnerOnly=openRenameChannelModal;
   openRenameChannelModal=channel=>{
     openOwnerGatedModal('manageChannels',renameChannelOwnerOnly,channel);
@@ -4531,8 +6370,8 @@ els.addChannel.onclick = openAddChannelModal;
 
   const rankModalOwnerOnly=openRankModal;
   openRankModal=function() {
-    if (!hasServerPermission('manageRanks')) return;
-    openOwnerGatedModal('manageRanks',rankModalOwnerOnly);
+    if (!isServerOwner()) return;
+    rankModalOwnerOnly();
     const memberSelect=document.getElementById('rankMember');
     const nameInput=document.getElementById('rankName');
     const colorInput=document.getElementById('rankColor');
@@ -4545,7 +6384,6 @@ els.addChannel.onclick = openAddChannelModal;
     announcementInput.closest('label').lastChild.textContent=' Publish announcements';
     const extraPermissions=[
       ['manageMessages','rankManageMessages',"Delete messages and timeout members"],
-      ['manageRanks','rankManageRanks','Assign ranks and permissions'],
       ['manageServer','rankManageServer','Edit server settings and ban members']
     ];
     announcementInput.closest('label').insertAdjacentHTML('afterend',extraPermissions.map(([,id,label])=>
@@ -4560,7 +6398,7 @@ els.addChannel.onclick = openAddChannelModal;
     };
     memberSelect.addEventListener('change',refreshPermissions);
     refreshPermissions();
-    const presetPermissions={Moderator:{manageMessages:true},Staff:{manageMessages:true,manageRanks:true}};
+    const presetPermissions={Moderator:{manageMessages:true},Staff:{manageMessages:true}};
     document.querySelectorAll('[data-rank-preset]').forEach(button=>button.addEventListener('click',()=>{
       const preset=presetPermissions[button.dataset.rankPreset]||{};
       Object.entries(permissionInputs).forEach(([key,input])=>{input.checked=!!preset[key];});
@@ -4576,12 +6414,8 @@ els.addChannel.onclick = openAddChannelModal;
         ...Object.fromEntries(Object.entries(permissionInputs).map(([key,input])=>[key,input.checked]))
       };
       const error=document.getElementById('modalError');
-      if (!hasServerPermission('manageRanks')) return;
+      if (!isServerOwner()) return;
       if (!memberKey||!rankName) {error.textContent='Choose a member and enter a rank name.';return;}
-      const delegatedKeys=['manageChannels','manageAnnouncements','manageMessages','manageRanks','manageServer'];
-      if (!isServerOwner()&&delegatedKeys.some(key=>permissions[key]&&!hasServerPermission(key))) {
-        error.textContent='You can only grant permissions that you have.';return;
-      }
       const server=state.server;
       const rank={name:rankName.slice(0,100),color:colorInput.value,permissions};
       try {
@@ -4598,7 +6432,7 @@ els.addChannel.onclick = openAddChannelModal;
     const clearButton=document.getElementById('clearRank');
     if (clearButton) {
       const clear=clearButton.onclick;
-      clearButton.onclick=event=>hasServerPermission('manageRanks')?clear(event):undefined;
+      clearButton.onclick=event=>isServerOwner()?clear(event):undefined;
     }
   };
   els.rank.onclick=openRankModal;
