@@ -5,26 +5,49 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script>if(new URLSearchParams(location.search).get('embed')==='computer')document.documentElement.dataset.embed='computer';</script>
   <title>Sektor · Nexus</title>
-  <link rel="stylesheet" href="./style.css?v=20261218-clean-status">
+  <link rel="stylesheet" href="./style.css?revamp=20261219-2308">
 </head>
 <body>
       <div class="phen228-screen-static" aria-hidden="true"></div>
       <div class="phen228-screen-tear" aria-hidden="true"></div>
   <main id="authView" class="auth-view">
-    <div class="auth-card">
-      <div class="brand-mark" aria-label="Sektor"><span>S</span></div>
-      <h1>Sektor</h1>
-      <p>Build your own spaces, channels, and voice rooms.</p>
-      <div class="auth-tabs"><button id="loginTab" class="active">Log in</button><button id="signupTab">Sign up</button></div>
-      <input id="usernameInput" placeholder="Username or 6-digit ID" autocomplete="username">
-      <input id="passwordInput" type="password" placeholder="Password" autocomplete="current-password">
-      <div id="authError" class="error"></div>
-      <div id="authStatus" class="status"></div>
-      <button id="authSubmit" class="primary-btn">Log in</button>
+    <div class="auth-shell">
+      <section class="auth-story" aria-labelledby="authStoryTitle">
+        <div class="auth-story-topline"><span>SEKTOR / NEXUS</span><span>EST. 2026</span></div>
+        <span class="auth-story-wordmark" aria-hidden="true">SEKTOR</span>
+        <div class="auth-story-copy">
+          <span class="auth-eyebrow">Your people. Your rules.</span>
+          <h1 id="authStoryTitle">Make the internet feel <em>alive</em> again.</h1>
+          <p>Build rooms, trade ideas, play together, and keep the strange parts of the internet open.</p>
+        </div>
+        <div class="auth-signal" aria-hidden="true"><i></i><span>NETWORK SIGNAL / ACTIVE</span><b>01</b></div>
+        <div class="auth-story-footer">
+          <div><strong>01</strong><span>Community spaces</span></div>
+          <div><strong>02</strong><span>Private conversations</span></div>
+          <div><strong>03</strong><span>Shared worlds</span></div>
+        </div>
+      </section>
+      <div class="auth-card">
+        <div class="auth-card-status"><i></i><span>NETWORK ONLINE</span></div>
+        <div class="auth-card-heading">
+          <div class="brand-mark" aria-label="Sektor"><span>S</span></div>
+          <div><span class="auth-card-kicker">Welcome to Sektor</span><h2>Enter the network</h2></div>
+        </div>
+        <p>Use your account or create one in a few seconds.</p>
+        <div class="auth-tabs"><button id="loginTab" class="active" type="button">Log in</button><button id="signupTab" type="button">Sign up</button></div>
+        <label for="usernameInput">Username or 6-digit ID</label>
+        <input id="usernameInput" placeholder="Type your username" autocomplete="username">
+        <label for="passwordInput">Password</label>
+        <input id="passwordInput" type="password" placeholder="Enter your password" autocomplete="current-password">
+        <div id="authError" class="error"></div>
+        <div id="authStatus" class="status"></div>
+        <button id="authSubmit" class="primary-btn" type="button"><span>Log in</span><b aria-hidden="true">↗</b></button>
+        <div class="auth-card-note"><span>Encrypted session</span><span>Built for shared worlds</span></div>
+      </div>
     </div>
   </main>
 
-  <main id="appView" class="app-view" hidden>
+  <main id="appView" class="app-view" data-sektor-revamp="true" hidden>
     <div class="phen228-wire-stage" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
     <aside class="server-rail">
       <div class="rail-logo" aria-label="Sektor"><span>S</span></div>
@@ -49,7 +72,8 @@
       <button id="logoutBtn" class="rail-user" type="button" title="Open profile" aria-label="Open profile"></button>
     </aside>
     <aside class="channel-sidebar">
-      <header class="server-header"><div><strong id="serverName">Select a server</strong><small id="serverCode"></small></div><div class="server-header-actions"><small id="copyInviteStatus" class="copy-invite-status" role="status" aria-live="polite"></small><button id="copyServerInvite" type="button" title="Copy server invite link" aria-label="Copy server invite link" hidden>↗</button><button id="editModeBtn" type="button" title="Enable channel edit mode" aria-label="Enable channel edit mode" aria-pressed="false" hidden>✎</button><button id="serverSettingsBtn" type="button" title="Server settings" aria-label="Server settings">⚙</button></div></header>
+      <header class="server-header"><span id="serverHeaderIcon" class="server-header-icon" aria-hidden="true">S</span><div><strong id="serverName">Select a server</strong><small id="serverCode"></small></div><div class="server-header-actions"><small id="copyInviteStatus" class="copy-invite-status" role="status" aria-live="polite"></small><button id="copyServerInvite" type="button" title="Copy server invite link" aria-label="Copy server invite link" hidden>↗</button><button id="editModeBtn" type="button" title="Enable channel edit mode" aria-label="Enable channel edit mode" aria-pressed="false" hidden>✎</button><button id="serverSettingsBtn" type="button" title="Server settings" aria-label="Server settings">⚙</button></div></header>
+      <section id="serverBoostPanel" class="server-boost-panel" aria-label="Server Boost" hidden></section>
       <div class="channel-sidebar-content">
         <div id="friendRequestsPanel" class="friend-requests-panel" hidden><div class="friend-requests-heading"><div class="friend-panel-label">Friend requests</div><button id="refreshFriendRequestsBtn" type="button" class="friend-requests-refresh">Refresh</button></div><div id="friendRequestsStatus" class="friend-requests-status" role="status" aria-live="polite"></div><div id="friendRequestsList"></div></div>
         <div id="textChannelsLabel" class="channel-label channel-label-row"><span>Text channels</span><span id="unreadChannelCount" class="unread-channel-count" role="status" aria-live="polite" hidden></span><button id="markAllReadBtn" type="button" aria-label="Mark all channels as read" title="Mark all channels as read">✓</button></div>
@@ -64,7 +88,7 @@
     </aside>
     <section class="chat-column">
       <section class="youtube-player" aria-label="YouTube audio player"><button id="youtubeOpenBtn" class="youtube-open-btn" type="button"><span class="youtube-player-icon">♪</span><span><strong>Sektor audio</strong><small id="youtubeTopStatus">Open player</small></span></button></section>
-      <header class="chat-header"><button id="friendsBackBtn" class="friends-back-btn" type="button" aria-label="Back to Friends and DMs" title="Back to Friends and DMs" hidden>←</button><div><span id="channelHash">#</span><strong id="channelName">general</strong><span id="channelTopic"></span><span id="typingIndicator" class="typing-indicator" role="status" aria-live="polite" hidden></span><span id="dmPresenceStatus" class="dm-presence-status" role="status" aria-live="polite" hidden></span></div><span id="channelPermission"></span><div id="chatHeaderActions" class="chat-header-actions"><button id="savedMessagesToggle" class="saved-messages-toggle" type="button" aria-label="Saved messages on this device" title="Saved messages on this device">🔖<span id="savedMessagesCount" hidden>0</span></button><button id="chatSearchToggle" class="chat-search-toggle" type="button" aria-label="Search recent messages" aria-expanded="false" title="Search recent messages (Ctrl+F)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="8.5" cy="8.5" r="5.25"></circle><path d="m12.5 12.5 4 4"></path></svg></button></div><span id="connectionStatus" class="connection-status" role="status" aria-live="polite" hidden></span></header>
+      <header class="chat-header"><button id="friendsBackBtn" class="friends-back-btn" type="button" aria-label="Back to Friends and DMs" title="Back to Friends and DMs" hidden>←</button><div><span id="channelHash">#</span><strong id="channelName">general</strong><span id="channelTopic"></span><span id="typingIndicator" class="typing-indicator" role="status" aria-live="polite" hidden></span><span id="dmPresenceStatus" class="dm-presence-status" role="status" aria-live="polite" hidden></span></div><span id="channelPermission"></span><span class="workspace-revamp-label" aria-hidden="true">SEKTOR / NEXUS</span><div id="chatHeaderActions" class="chat-header-actions"><button id="savedMessagesToggle" class="saved-messages-toggle" type="button" aria-label="Saved messages on this device" title="Saved messages on this device">🔖<span id="savedMessagesCount" hidden>0</span></button><button id="chatSearchToggle" class="chat-search-toggle" type="button" aria-label="Search recent messages" aria-expanded="false" title="Search recent messages (Ctrl+F)"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="8.5" cy="8.5" r="5.25"></circle><path d="m12.5 12.5 4 4"></path></svg></button></div><span id="connectionStatus" class="connection-status" role="status" aria-live="polite" hidden></span></header>
       <div id="chatSearchPanel" class="chat-search-panel" role="search" hidden>
         <input id="chatSearchInput" type="search" maxlength="120" placeholder="Search recent loaded messages…" aria-label="Search messages in this conversation">
         <span id="chatSearchCount" role="status" aria-live="polite">Search the latest loaded messages</span>
@@ -94,6 +118,46 @@
     </section>
     <aside class="members-sidebar"><header>MEMBERS <span id="memberCount">0</span></header><button id="addFriendBtn" class="add-friend-btn">＋ Add friend</button><div id="membersList"></div></aside>
   </main>
+  <section id="serverJoinExperience" class="server-join-experience" aria-label="Server join experience" hidden>
+    <div class="server-join-experience-grid" aria-hidden="true"></div>
+    <header>
+      <span>SEKTOR / JOINED</span>
+      <button id="serverJoinClose" type="button" aria-label="Close join experience">×</button>
+    </header>
+    <div class="server-join-scroll">
+      <section class="server-join-hero-stage">
+        <div class="server-join-experience-copy">
+          <span id="serverJoinMeta">SERVER / 01</span>
+          <h2 id="serverJoinName">Welcome</h2>
+          <p id="serverJoinDescription">A new space is ready for you.</p>
+          <div id="serverJoinInviteCard" class="server-join-invite-card"></div>
+        </div>
+        <div class="server-join-experience-orbit" aria-hidden="true">
+          <i></i><i></i><i></i>
+          <span id="serverJoinIcon">S</span>
+        </div>
+      </section>
+      <section class="server-join-stats" aria-label="Server statistics">
+        <div><strong id="serverJoinMemberCount">1</strong><span>Members</span></div>
+        <div><strong id="serverJoinChannelCount">3</strong><span>Channels</span></div>
+        <div><strong id="serverJoinRankCount">0</strong><span>Ranks</span></div>
+      </section>
+      <section class="server-join-story">
+        <span>ABOUT THIS SERVER</span>
+        <h3>Built for people who want somewhere to belong.</h3>
+        <p id="serverJoinStory">A community built around shared interests, ideas, and good conversations.</p>
+      </section>
+      <section class="server-join-final">
+        <div><span>READY WHEN YOU ARE</span><strong>Join this server</strong><small>Scroll complete · your place is ready.</small></div>
+        <button id="serverJoinEnter" type="button">Join server <b aria-hidden="true">↗</b></button>
+      </section>
+    </div>
+    <footer>
+      <span id="serverJoinPurpose">COMMUNITY</span>
+      <span id="serverJoinCode">INVITE / ----</span>
+      <span>SEKTOR NETWORK / ACTIVE</span>
+    </footer>
+  </section>
   <section id="hangoutExperience" class="hangout-experience" aria-label="Sektor server hangout" hidden>
     <header class="hangout-experience-bar"><strong>SEKTOR · SERVER HANGOUT</strong><button id="hangoutExperienceClose" type="button">Return to Sektor</button></header>
     <iframe id="hangoutExperienceFrame" title="Sektor server hangout" allow="autoplay; camera; fullscreen; microphone; xr-spatial-tracking" allowfullscreen></iframe>
@@ -156,7 +220,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="firebase-config.js"></script>
   <script src="./lan-adapter.js?v=20261008-10"></script>
-  <script src="./app.js?v=20261215-vr-room-in-app"></script>
+  <script src="./app.js?revamp=20261219-2308"></script>
   <script src="./offline-fallback.js?v=20261020-1"></script>
 </body>
 </html>
