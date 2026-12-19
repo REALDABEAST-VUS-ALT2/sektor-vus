@@ -45,7 +45,10 @@ function normalizeOnlinePresence(value) {
 }
 function publishPresenceFields(fields) {
   if(!state.onlinePresenceRef)return;
-  state.onlinePresenceRef.update(fields).catch(error=>console.warn('[Sektor] Could not update your presence.',error));
+  state.onlinePresenceRef.update(fields).catch(error=>{
+    console.warn('[Sektor] Online presence unavailable; continuing in local mode.',error);
+    state.onlinePresenceRef=null;
+  });
 }
 function setPresenceStatus(status) {
   if(!state.onlinePresenceRef||currentPresenceStatus===status)return;
@@ -170,8 +173,8 @@ function startOnlinePresence() {
       clearTypingPresence();
     } else schedulePresenceAway();
   }).catch(error=>{
-    console.error('[Sektor] Could not establish online presence.',error);
-    showError('Could not update your online status.');
+    console.warn('[Sektor] Online presence unavailable; continuing in local mode.',error);
+    state.onlinePresenceRef=null;
   });
   if(firebase===globalThis.firebase) {
     state.onlinePresenceConnectionRef=db.ref('.info/connected');
@@ -313,6 +316,7 @@ async function openFriendsArea() {
   els.messages.hidden=true;els.messageForm.hidden=true;
   els.serverName.textContent='Friends & DMs';els.serverCode.textContent='';els.copyServerInvite.hidden=true;els.copyInviteStatus.textContent='';
   els.serverSettings.hidden=true;els.editModeBtn.hidden=true;
+  if(els.serverBoostPanel)els.serverBoostPanel.hidden=true;
   els.channelHash.textContent='◎';els.channelName.textContent='Friends';
   els.channelTopic.textContent='Private conversations';els.channelPermission.textContent='';
   els.textChannels.replaceChildren();els.voiceChannels.replaceChildren();
@@ -344,6 +348,7 @@ async function openPrivateDm(friend) {
   state.dmFriend=friend;state.channel='';updateDmPresenceStatus();
   els.serverName.textContent='Direct Messages';els.serverCode.textContent='';els.copyServerInvite.hidden=true;els.copyInviteStatus.textContent='';
   els.serverSettings.hidden=true;els.editModeBtn.hidden=true;
+  if(els.serverBoostPanel)els.serverBoostPanel.hidden=true;
   replyTo=null;
   els.channelHash.textContent='@';els.channelName.textContent=friend.username;
   els.channelTopic.textContent='Private messages';els.channelPermission.textContent='DM';
@@ -658,7 +663,14 @@ let activeMessageDraftContext='';
 let messageDraftSaveTimer=0;
 const voiceSessionId = (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now()).replace(/[^a-zA-Z0-9_-]/g, '_');
 const $ = id => document.getElementById(id);
-const els = { authView:$('authView'), appView:$('appView'), loginTab:$('loginTab'), signupTab:$('signupTab'), username:$('usernameInput'), password:$('passwordInput'), authError:$('authError'), authStatus:$('authStatus'), authSubmit:$('authSubmit'), serverList:$('serverList'), serverName:$('serverName'), serverCode:$('serverCode'), copyServerInvite:$('copyServerInvite'), copyInviteStatus:$('copyInviteStatus'), friendsBtn:$('friendsBtn'), exploreBtn:$('exploreBtn'), friendsList:$('friendsList'), friendRequestsPanel:$('friendRequestsPanel'), friendRequestsList:$('friendRequestsList'), friendsDirectory:$('friendsDirectory'), textChannelsLabel:$('textChannelsLabel'), textChannels:$('textChannels'), voiceChannelsLabel:$('voiceChannelsLabel'), voiceChannels:$('voiceChannels'), voiceMembers:$('voiceMembers'), voiceControls:$('voiceControls'), muteVoice:$('muteVoiceBtn'), leaveVoice:$('leaveVoiceBtn'), videoStage:$('videoStage'), gamesPanel:$('gamesPanel'), mediaControlPopup:$('mediaControlPopup'), popupMuteBtn:$('popupMuteBtn'), popupCameraBtn:$('popupCameraBtn'), popupScreenBtn:$('popupScreenBtn'), popupLeaveBtn:$('popupLeaveBtn'), remoteAudio:$('remoteAudio'), ownerTools:$('ownerTools'), editModeBtn:$('editModeBtn'), channelName:$('channelName'), channelTopic:$('channelTopic'), dmPresenceStatus:$('dmPresenceStatus'), typingIndicator:$('typingIndicator'), savedMessagesToggle:$('savedMessagesToggle'), savedMessagesCount:$('savedMessagesCount'), messageDraftStatus:$('messageDraftStatus'), channelPermission:$('channelPermission'), connectionStatus:$('connectionStatus'), announcement:$('announcement'), announcementText:$('announcementText'), ownerComposer:$('ownerComposer'), announcementInput:$('announcementInput'), messages:$('messages'), messageForm:$('messageForm'), messageInput:$('messageInput'), mentionSuggestions:$('mentionSuggestions'), imageInput:$('imageInput'), imageButton:$('imageButton'), memberCount:$('memberCount'), membersList:$('membersList'), addFriend:$('addFriendBtn'), logout:$('logoutBtn'), newServer:$('newServerBtn'), joinServer:$('joinServerBtn'), serverSettings:$('serverSettingsBtn'), addChannel:$('addChannelBtn'), rank:$('rankBtn'), publish:$('publishAnnouncement'), modal:$('modal'), modalTitle:$('modalTitle'), modalBody:$('modalBody'), modalClose:$('modalClose'), youtubeOpenBtn:$('youtubeOpenBtn'), youtubePopup:$('youtubePopup'), youtubePopupClose:$('youtubePopupClose') };
+const els = { authView:$('authView'), appView:$('appView'), loginTab:$('loginTab'), signupTab:$('signupTab'), username:$('usernameInput'), password:$('passwordInput'), authError:$('authError'), authStatus:$('authStatus'), authSubmit:$('authSubmit'), serverList:$('serverList'), serverName:$('serverName'), serverCode:$('serverCode'), serverHeaderIcon:$('serverHeaderIcon'), copyServerInvite:$('copyServerInvite'), copyInviteStatus:$('copyInviteStatus'), serverBoostPanel:$('serverBoostPanel'), friendsBtn:$('friendsBtn'), exploreBtn:$('exploreBtn'), friendsList:$('friendsList'), friendRequestsPanel:$('friendRequestsPanel'), friendRequestsList:$('friendRequestsList'), friendsDirectory:$('friendsDirectory'), textChannelsLabel:$('textChannelsLabel'), textChannels:$('textChannels'), voiceChannelsLabel:$('voiceChannelsLabel'), voiceChannels:$('voiceChannels'), voiceMembers:$('voiceMembers'), voiceControls:$('voiceControls'), muteVoice:$('muteVoiceBtn'), leaveVoice:$('leaveVoiceBtn'), videoStage:$('videoStage'), gamesPanel:$('gamesPanel'), mediaControlPopup:$('mediaControlPopup'), popupMuteBtn:$('popupMuteBtn'), popupCameraBtn:$('popupCameraBtn'), popupScreenBtn:$('popupScreenBtn'), popupLeaveBtn:$('popupLeaveBtn'), remoteAudio:$('remoteAudio'), ownerTools:$('ownerTools'), editModeBtn:$('editModeBtn'), channelName:$('channelName'), channelTopic:$('channelTopic'), dmPresenceStatus:$('dmPresenceStatus'), typingIndicator:$('typingIndicator'), savedMessagesToggle:$('savedMessagesToggle'), savedMessagesCount:$('savedMessagesCount'), messageDraftStatus:$('messageDraftStatus'), channelPermission:$('channelPermission'), connectionStatus:$('connectionStatus'), announcement:$('announcement'), announcementText:$('announcementText'), ownerComposer:$('ownerComposer'), announcementInput:$('announcementInput'), messages:$('messages'), messageForm:$('messageForm'), messageInput:$('messageInput'), mentionSuggestions:$('mentionSuggestions'), imageInput:$('imageInput'), imageButton:$('imageButton'), memberCount:$('memberCount'), membersList:$('membersList'), addFriend:$('addFriendBtn'), logout:$('logoutBtn'), newServer:$('newServerBtn'), joinServer:$('joinServerBtn'), serverSettings:$('serverSettingsBtn'), addChannel:$('addChannelBtn'), rank:$('rankBtn'), publish:$('publishAnnouncement'), modal:$('modal'), modalTitle:$('modalTitle'), modalBody:$('modalBody'), modalClose:$('modalClose'), youtubeOpenBtn:$('youtubeOpenBtn'), youtubePopup:$('youtubePopup'), youtubePopupClose:$('youtubePopupClose') };
+document.addEventListener('pointermove',event=>{
+  const view=els.authView&&!els.authView.hidden?els.authView:els.appView;
+  if(!view)return;
+  const rect=view.getBoundingClientRect();
+  view.style.setProperty('--pointer-x',((event.clientX-rect.left)/Math.max(1,rect.width)*100).toFixed(2)+'%');
+  view.style.setProperty('--pointer-y',((event.clientY-rect.top)/Math.max(1,rect.height)*100).toFixed(2)+'%');
+},{passive:true});
 els.audioInput = $('audioInput');
 els.rankChoicePanel = $('rankChoicePanel');
 els.unreadChannelCount = $('unreadChannelCount');
@@ -832,19 +844,37 @@ function openGlobalOwnerChallenge() {
   if(!modalCard)return;
   const overlay=document.createElement('div');
   overlay.className='global-owner-challenge';
-  overlay.innerHTML='<section role="dialog" aria-modal="true" aria-labelledby="globalOwnerTitle"><div class="global-owner-icon">◆</div><div><span>GLOBAL OWNER ACCESS</span><h3 id="globalOwnerTitle">Confirm global owner</h3><p>This makes this signed-in account the one-time global Sektor owner. This action cannot be changed here.</p></div><button id="confirmGlobalOwner" class="primary-btn" type="button">Confirm owner</button><button id="closeGlobalOwnerChallenge" class="global-owner-close" type="button" aria-label="Close">×</button><div id="globalOwnerError" class="error" role="status"></div></section>';
+  overlay.innerHTML='<section role="dialog" aria-modal="true" aria-labelledby="globalOwnerTitle"><div class="global-owner-icon">◆</div><div><span>GLOBAL OWNER ACCESS</span><h3 id="globalOwnerTitle">Enter owner passcode</h3><p>The secret phrase was accepted. Enter the one-time owner passcode to unlock the gold theme, every Shop item, and gift-code creation.</p></div><div class="global-owner-code-row"><label for="globalOwnerPasscode">Owner passcode</label><input id="globalOwnerPasscode" class="modal-input" type="password" inputmode="numeric" maxlength="18" autocomplete="off" placeholder="18-digit passcode"></div><button id="confirmGlobalOwner" class="primary-btn" type="button">Unlock owner</button><button id="closeGlobalOwnerChallenge" class="global-owner-close" type="button" aria-label="Close">×</button><div id="globalOwnerError" class="error" role="status"></div></section>';
   modalCard.appendChild(overlay);
   const error=$('globalOwnerError');
+  const passcode=$('globalOwnerPasscode');
+  passcode.focus();
   overlay.querySelector('#closeGlobalOwnerChallenge').onclick=()=>overlay.remove();
   $('confirmGlobalOwner').onclick=async()=>{
     const confirm=$('confirmGlobalOwner');
+    if(String(passcode.value||'').trim()!=='878738215652162013'){
+      error.textContent='That passcode is not correct.';
+      passcode.select();
+      return;
+    }
     confirm.disabled=true;
     try{
       const result=await claimGlobalOwner();
+      const allCosmetics=sektorCosmetics.map(item=>item.id);
+      state.user.cosmetics=allCosmetics;
+      state.user.membershipTier='nova';
+      state.user.shopCredits=999999;
+      state.user.sektorCredits=999999;
+      state.user.theme='gold';
+      localStorage.setItem(profileThemeStorageKey(),'gold');
+      saveLocalShopState({shopCredits:999999,sektorCredits:999999,cosmetics:allCosmetics,membershipTier:'nova'});
+      persistShopSession();
+      applyProfileTheme('gold');
       error.textContent=result==='claimed'?'Global owner unlocked.':'This account is already the global owner.';
       overlay.querySelector('section').classList.add('is-success');
       setTimeout(()=>overlay.remove(),1200);
       renderGlobalOwnerUi();
+      setTimeout(()=>openSektorShop(),1300);
     }catch(verifyError){
       error.textContent=verifyError.message||'Could not verify the owner code.';
       confirm.disabled=false;
@@ -1553,6 +1583,36 @@ function initSektorShop() {
     button.addEventListener('click',openSektorShop);
   }
 }
+function localShopStateKey() {
+  return state.user?.key?'vusSektorLocalShop_'+safe(state.user.key):'';
+}
+function loadLocalShopState() {
+  const key=localShopStateKey();
+  if(!key)return {};
+  try{
+    const saved=JSON.parse(localStorage.getItem(key)||'{}');
+    return saved&&typeof saved==='object'?saved:{};
+  }catch(error){
+    return {};
+  }
+}
+function saveLocalShopState(patch) {
+  const key=localShopStateKey();
+  if(!key)return;
+  const current=loadLocalShopState();
+  localStorage.setItem(key,JSON.stringify({...current,...patch}));
+}
+function applyLocalShopState() {
+  const saved=loadLocalShopState();
+  if(!state.user||!saved||typeof saved!=='object')return;
+  if(Number.isFinite(Number(saved.shopCredits)))state.user.shopCredits=Math.max(0,Math.floor(Number(saved.shopCredits)));
+  if(Number.isFinite(Number(saved.sektorCredits)))state.user.sektorCredits=Math.max(0,Math.floor(Number(saved.sektorCredits)));
+  if(Array.isArray(saved.cosmetics))state.user.cosmetics=[...new Set(saved.cosmetics)];
+  if(['spark','pulse','nova'].includes(saved.membershipTier))state.user.membershipTier=saved.membershipTier;
+  if(saved.equippedCosmetics&&typeof saved.equippedCosmetics==='object'){
+    state.user.equippedCosmetics={...profileCustomizationDefaults(state.user).equippedCosmetics,...saved.equippedCosmetics};
+  }
+}
 async function syncShopStateFromFirebase() {
   if(!state.user?.key)return;
   try{
@@ -1571,6 +1631,7 @@ async function syncShopStateFromFirebase() {
       cosmetics:Array.isArray(user.cosmetics)?sektorCosmetics.filter(item=>user.cosmetics.includes(item.id)).map(item=>item.id):(state.user.cosmetics||[]),
       equippedCosmetics:defaults.equippedCosmetics
     });
+    applyLocalShopState();
   }catch(error){
     console.warn('[Sektor] Could not refresh Shop inventory.',error);
   }
@@ -1733,14 +1794,96 @@ async function verifyCreditPurchase() {
 }
 async function openSektorShop() {
   if(!state.user)return;
-  await syncShopStateFromFirebase();
+  await Promise.race([
+    syncShopStateFromFirebase(),
+    new Promise(resolve=>window.setTimeout(resolve,2500))
+  ]);
+  applyLocalShopState();
   Object.assign(state.user,profileCustomizationDefaults(state.user));
-  els.modal.querySelector('.modal-card')?.classList.add('sektor-shop-modal');
+  const modalCard=els.modal.querySelector('.modal-card');
+  modalCard?.classList.remove('sektor-profile-modal','sektor-server-setup-modal','sektor-server-settings-modal','sektor-server-join-modal');
+  modalCard?.classList.add('sektor-shop-modal');
   let shopCart=loadShopCart();
   const categories=['Featured','Avatar ring','Profile effect','Name effect','Banner effect','Card theme','Bio style','Profile emote','Membership','Buy Credits','Owned','Cart'];
   if(isGlobalOwner())categories.splice(categories.length-1,0,'Gift Codes');
   els.modalTitle.textContent='Sektor Shop';
-  els.modalBody.innerHTML='<div class="sektor-shop-heading"><div><span>SEKTOR BLACK LABEL</span><strong>Cosmetics</strong><small>Animated profile decorations · Sektor Credits · Sektorium unaffected</small></div><span class="sektor-shop-balance"><b id="sektorCredits">'+state.user.shopCredits+'</b><span class="sektor-credit-symbol" aria-label="Sektor Credits">◆</span></span></div><div class="sektor-gift-redeem"><label for="sektorGiftCode">Gift code</label><div><input id="sektorGiftCode" type="text" maxlength="32" autocomplete="off" placeholder="SKT-XXXX-XXXX"><button id="sektorGiftRedeem" type="button">Redeem code</button></div></div><div class="sektor-shop-tools"><label for="sektorShopSearch">Search<input id="sektorShopSearch" type="search" maxlength="40" placeholder="Search cosmetics"></label><label for="sektorShopSort">Sort<select id="sektorShopSort"><option value="featured">Featured</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="name">Name</option></select></label></div><div id="sektorShopTabs" class="sektor-shop-tabs"></div><div id="sektorShopGrid" class="sektor-shop-grid"></div><div id="modalError" class="error"></div>';
+  els.modalBody.innerHTML='<header class="sektor-shop-hero"><div><span>SEKTOR / BLACK LABEL</span><strong>Build your identity.</strong><small>Animated profile decorations, custom effects, and a shop that feels like your world.</small></div><b>01</b></header><div id="sektorShopCartDock" class="sektor-shop-cart-dock"><div><span>YOUR CART</span><strong id="sektorShopCartCount">0 items</strong><small id="sektorShopCartTotal">0 ◆</small></div><button id="sektorShopViewCart" type="button">View cart</button><button id="sektorShopQuickCheckout" type="button" disabled>Checkout <b aria-hidden="true">↗</b></button></div><div class="sektor-shop-heading"><div><span>SEKTOR CREDITS</span><strong>Cosmetics</strong><small>Animated profile decorations · Sektor Credits · Sektorium unaffected</small></div><span class="sektor-shop-balance"><b id="sektorCredits">'+state.user.shopCredits+'</b><span class="sektor-credit-symbol" aria-label="Sektor Credits">◆</span></span></div><div class="sektor-gift-redeem"><label for="sektorGiftCode">Gift code</label><div><input id="sektorGiftCode" type="text" maxlength="32" autocomplete="off" placeholder="SKT-XXXX-XXXX"><button id="sektorGiftRedeem" type="button">Redeem code</button></div></div><div class="sektor-shop-tools"><label for="sektorShopSearch">Search<input id="sektorShopSearch" type="search" maxlength="40" placeholder="Search cosmetics"></label><label for="sektorShopSort">Sort<select id="sektorShopSort"><option value="featured">Featured</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="name">Name</option></select></label></div><div id="sektorShopTabs" class="sektor-shop-tabs"></div><div id="sektorShopGrid" class="sektor-shop-grid"></div><div id="modalError" class="error"></div>';
+  els.modalBody.scrollTop=0;
+  modalCard.scrollTop=0;
+  modalCard?.scrollTo?.({top:0,left:0,behavior:'instant'});
+  const shopPreviewVisual=item=>{
+    const category=item.category==='Avatar ring'?'ring':
+      item.category==='Profile effect'?'effect':
+      item.category==='Name effect'?'name':
+      item.category==='Banner effect'?'banner':
+      item.category==='Card theme'?'card':
+      item.category==='Bio style'?'bio':'emote';
+    const preview=item.preview||'';
+    const uid='shop_'+safe(item.id);
+    const name=esc(item.name);
+    const ringColors={
+      'ring-mint':'#65e6ad,#dffff1,#0f9f78',
+      'ring-aurora':'#65e6ad,#66e7dc,#79a9ff,#d59cff',
+      'ring-cosmic':'#f4d38a,#c49cff,#6ba4ff,#1a1b40',
+      'ring-rose':'#ff86ac,#ffd0e0,#b44272',
+      'ring-cobalt':'#72a4ff,#d0e4ff,#3156aa',
+      'ring-gold':'#ffd66b,#fff1ad,#b57d20',
+      'ring-void':'#090d0f,#a970ff,#4a1f82',
+      'ring-rainbow':'#ff4d88,#ffb84d,#65e6ad,#4dc7ff,#8d72ff,#ef79c7'
+    };
+    const ringPalette=item.id==='ring-supernova'
+      ?'#fff,#ffd66b,#ff4d88,#65e6ad,#4dc7ff,#8d72ff,#fff'
+      :item.id==='ring-emerald'
+        ?'#071c12,#65e6ad,#dfffee,#0f9f78,#071c12'
+        :(ringColors[preview]||'#65e6ad,#dffff1,#0f9f78');
+    const ringStops=ringPalette.split(',').map((color,index,colors)=>
+      '<stop offset="'+(index/(colors.length-1))+'" stop-color="'+color+'"/>').join('');
+    const effectScene={
+      'effect-sparkles':'<g class="shop-particles"><circle cx=\"35\" cy=\"40\" r=\"3\"/><circle cx=\"245\" cy=\"52\" r=\"2\"/><path d=\"M55 140l5-10 5 10-5 10z\"/><path d=\"M220 120l7-14 7 14-7 14z\"/></g>',
+      'effect-glitch':'<g class="shop-glitch"><rect class="shop-glitch-a" x="24" y="42" width="252" height="12"/><rect class="shop-glitch-b" x="48" y="70" width="205" height="7"/><rect class="shop-glitch-c" x="68" y="98" width="160" height="13"/><rect class="shop-glitch-d" x="32" y="126" width="238" height="5"/><path d="M28 53h244M60 78h180M82 105h132M40 131h212" class="shop-glitch-lines"/></g>',
+      'effect-pulse':'<g class=\"shop-pulse\"><circle cx=\"150\" cy=\"95\" r=\"36\"/><circle cx=\"150\" cy=\"95\" r=\"52\"/><circle cx=\"150\" cy=\"95\" r=\"68\"/></g>',
+      'effect-hearts':'<g class=\"shop-hearts\"><path d=\"M65 70c-17-22-42 8 0 34 42-26 17-56 0-34z\"/><path d=\"M235 60c-13-17-32 6 0 26 32-20 13-43 0-26z\"/><path d=\"M190 125c-10-13-25 5 0 20 25-15 10-33 0-20z\"/></g>',
+      'effect-lightning':'<path class=\"shop-bolt\" d=\"M165 24l-55 78h40l-25 68 70-94h-43z\"/>',
+      'effect-bubbles':'<g class=\"shop-bubbles\"><circle cx=\"50\" cy=\"62\" r=\"14\"/><circle cx=\"245\" cy=\"88\" r=\"9\"/><circle cx=\"82\" cy=\"140\" r=\"7\"/><circle cx=\"215\" cy=\"145\" r=\"18\"/></g>',
+      'effect-comet':'<g class=\"shop-comet\"><path d=\"M28 150C92 128 126 92 183 48\"/><circle cx=\"194\" cy=\"39\" r=\"14\"/><circle cx=\"222\" cy=\"24\" r=\"4\"/></g>',
+      'effect-snow':'<g class=\"shop-snow\"><path d=\"M45 45l18 10-18 10m18-10H27m9-9-9 9 9 9\"/><path d=\"M240 65l14 8-14 8m14-8h-28m7-7-7 7 7 7\"/><circle cx=\"100\" cy=\"135\" r=\"4\"/><circle cx=\"218\" cy=\"132\" r=\"3\"/></g>',
+      'effect-nova':'<g class=\"shop-nova\"><circle cx=\"150\" cy=\"95\" r=\"15\"/><path d=\"M150 30v130M85 95h130M104 49l92 92M196 49l-92 92\"/></g>',
+      'effect-aurora':'<g class=\"shop-aurora\"><path d=\"M20 142C65 46 94 154 144 72s74 76 136-28\"/><path d=\"M24 158c54-76 89 21 130-39s77 49 127-20\"/></g>'
+    };
+    const nameText={
+      'name-rainbow':'PRISM',
+      'name-glow':'LUNAR',
+      'name-neon':'NEON',
+      'name-chrome':'CHROME',
+      'name-gold':'GOLD',
+      'name-gradient':'NOVA',
+      'name-ice':'ICE',
+      'name-starlight':'STARLIGHT',
+      'name-ember':'EMBER'
+    }[preview]||name.slice(0,8).toUpperCase();
+    const nameStyle={
+      'name-rainbow':'fill:#65e6ad;filter:drop-shadow(4px 0 #ff4d88) drop-shadow(-4px 0 #4dc7ff)',
+      'name-glow':'fill:#f0f3ff;filter:drop-shadow(0 0 8px #79a9ff) drop-shadow(0 0 22px rgba(121,169,255,.72))',
+      'name-neon':'fill:#73faff;filter:drop-shadow(0 0 8px #73faff) drop-shadow(0 0 22px #8d72ff)',
+      'name-chrome':'fill:#dce2ea;filter:drop-shadow(0 3px #5d6470)',
+      'name-gold':'fill:#ffd66b;filter:drop-shadow(0 3px #b57d20) drop-shadow(0 0 16px rgba(255,214,107,.62))',
+      'name-gradient':'fill:#65e6ad;filter:drop-shadow(4px 0 #ff86ac) drop-shadow(-4px 0 #79a9ff)',
+      'name-ice':'fill:#dffaff;filter:drop-shadow(0 0 12px #86d8ff)',
+      'name-starlight':'fill:#efffff;filter:drop-shadow(0 0 10px #86d8ff) drop-shadow(0 0 28px rgba(186,235,255,.72))',
+      'name-ember':'fill:#ffb84d;filter:drop-shadow(0 3px #b57d20) drop-shadow(0 0 24px rgba(255,138,76,.52))'
+    }[preview]||'fill:#f1f4ef';
+    const svg={
+      ring:'<svg viewBox="0 0 300 190" role="img" aria-label="'+name+' avatar ring preview"><defs><linearGradient id="'+uid+'" x1="0" x2="1">'+ringStops+'</linearGradient><filter id="'+uid+'_glow"><feGaussianBlur stdDeviation="5" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><ellipse cx="150" cy="95" rx="112" ry="55" fill="none" stroke="rgba(255,255,255,.10)" stroke-width="2" stroke-dasharray="5 9"/><ellipse cx="150" cy="95" rx="92" ry="72" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="2"/><circle cx="150" cy="95" r="67" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="18"/><circle cx="150" cy="95" r="67" fill="none" stroke="url(#'+uid+')" stroke-width="18" stroke-linecap="round" filter="url(#'+uid+'_glow)"/><circle cx="150" cy="95" r="42" fill="#090d0f" stroke="rgba(255,255,255,.12)"/><circle cx="150" cy="80" r="12" fill="#dfffee"/><path d="M122 118c5-20 17-31 28-31s23 11 28 31v18h-56z" fill="#dfffee" opacity=".86"/><circle cx="61" cy="69" r="5" fill="#fff"/><circle cx="240" cy="128" r="4" fill="#65e6ad"/>'+ (item.id==='ring-supernova'?'<ellipse cx="150" cy="95" rx="125" ry="82" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="2 13" opacity=".72"/><path d="M150 20l7 54 40-37-28 48 63-10-59 24 58 25-63-11 29 48-41-37-7 54-7-54-41 37 29-48-63 11 58-25-58-24 63 10-28-48 40 37z" fill="none" stroke="#ffd66b" stroke-width="2" opacity=".62"/><circle cx="150" cy="95" r="13" fill="#fff" filter="url(#'+uid+'_glow)"/><circle cx="30" cy="74" r="3" fill="#ff4d88"/><circle cx="268" cy="56" r="4" fill="#4dc7ff"/><circle cx="246" cy="160" r="3" fill="#ffd66b"/>':item.id==='ring-emerald'?'<ellipse cx="150" cy="95" rx="124" ry="82" fill="none" stroke="#65e6ad" stroke-width="2" stroke-dasharray="18 11" opacity=".58"/><path d="M86 95c18-68 110-68 128 0-18 68-110 68-128 0z" fill="none" stroke="#dfffee" stroke-width="3" opacity=".72"/><circle cx="150" cy="95" r="11" fill="#65e6ad" opacity=".82"/><path d="M54 95h192" stroke="#65e6ad" stroke-width="1" stroke-dasharray="3 8" opacity=".45"/>':item.id==='ring-mint'?'<ellipse cx="150" cy="95" rx="84" ry="84" fill="none" stroke="#65e6ad" stroke-width="3" stroke-dasharray="9 7" opacity=".62"/><circle cx="150" cy="95" r="27" fill="none" stroke="#dfffee" stroke-width="2" opacity=".72"/><circle cx="150" cy="95" r="5" fill="#65e6ad"/>':'<path d="M150 38l4 9 9 4-9 4-4 9-4-9-9-4 9-4z" fill="#fff" opacity=".8"/>')+'</svg>',
+      effect:'<svg viewBox="0 0 300 190" role="img" aria-label="'+name+' profile effect preview"><defs><radialGradient id="'+uid+'"><stop stop-color="#65e6ad" stop-opacity=".34"/><stop offset="1" stop-color="#090d0f" stop-opacity="0"/></radialGradient></defs><rect width="300" height="190" fill="#090d0f"/><circle cx="150" cy="95" r="82" fill="url(#'+uid+')"/><circle cx="150" cy="95" r="24" fill="#1c2628"/><path d="M122 95c0-18 12-32 28-32s28 14 28 32v42h-56z" fill="#2e3a3c"/><path d="M109 150h82" stroke="#65e6ad" stroke-width="3" opacity=".55"/>'+ (effectScene[preview]||effectScene['effect-sparkles'])+'</svg>',
+      name:'<svg viewBox="0 0 300 190" role="img" aria-label="'+name+' name effect preview"><defs><linearGradient id="'+uid+'_name" x1="0" x2="1"><stop stop-color="#65e6ad"/><stop offset=".5" stop-color="#f1f4ef"/><stop offset="1" stop-color="#65e6ad"/></linearGradient></defs><rect width="300" height="190" fill="#090d0f"/><path d="M24 30h252" stroke="rgba(255,255,255,.08)"/><path d="M42 124h216" stroke="rgba(101,230,173,.16)" stroke-width="2"/><text x="150" y="105" text-anchor="middle" class="shop-name-text shop-name-'+esc(preview)+'" style="'+nameStyle+'">'+esc(nameText)+'</text><path d="M54 128h192" stroke="url(#'+uid+'_name)" stroke-width="2" opacity=".70"/><text x="150" y="151" text-anchor="middle" class="shop-name-label">'+name+'</text><circle cx="38" cy="128" r="3" fill="#65e6ad"/><circle cx="262" cy="128" r="3" fill="#65e6ad"/></svg>',
+      banner:'<svg viewBox="0 0 300 190" role="img" aria-label="'+name+' banner preview"><defs><linearGradient id="'+uid+'" x1="0" x2="1"><stop stop-color="#172858"/><stop offset=".55" stop-color="#7c3e87"/><stop offset="1" stop-color="#d05d91"/></linearGradient></defs><rect width="300" height="190" fill="url(#'+uid+')"/><g class="shop-banner-detail">'+(preview==='banner-stars'?'<circle cx="42" cy="38" r="2"/><circle cx="92" cy="58" r="3"/><circle cx="145" cy="36" r="2"/><circle cx="205" cy="70" r="3"/><circle cx="258" cy="42" r="2"/><path d="M28 126l62-54 48 35 48-64 62 76 52-42v113H0z"/><path d="M35 18l28 54M115 10l22 58M202 18l18 55" class="shop-star-trails"/>':preview==='banner-rgb'?'<path d="M0 85C54 35 92 132 146 76s84 60 154-14"/><path d="M0 116c68-54 104 35 158-19s86 50 142-10"/><path d="M0 145c65-34 107 21 158-22s82 39 142-6"/><circle cx="35" cy="48" r="5"/><circle cx="260" cy="42" r="5"/>':preview==='banner-sunset'?'<circle cx="220" cy="82" r="42"/><path d="M0 138l60-48 44 34 48-61 74 75 74-48v100H0z"/><path d="M0 154h300" class="shop-sunset-line"/>':preview==='banner-ocean'?'<path d="M0 126c48-28 72 28 124 0s74 30 176-10v74H0z"/><path d="M0 142c50-24 84 20 132-4s78 24 168-16" class="shop-ocean-line"/>':preview==='banner-city'?'<path d="M0 143h36v-64h28v64h30V54h42v89h24V82h38v61h30V36h32v107h40v47H0z"/><g class="shop-city-lights"><rect x="49" y="92" width="5" height="5"/><rect x="145" y="72" width="5" height="5"/><rect x="208" y="98" width="5" height="5"/><rect x="258" y="52" width="5" height="5"/></g>':preview==='banner-forest'?'<path d="M0 154l45-84 42 84 44-112 50 112 40-91 39 91 40-62 40 62v36H0z"/><circle cx="235" cy="54" r="16" class="shop-forest-moon"/>':preview==='banner-aurora'?'<path d="M-20 138C54 58 86 170 150 83s80 42 172-36"/><path d="M-10 159c77-76 102 18 158-51s91 34 160-25"/>':'<circle cx="48" cy="48" r="2"/><circle cx="88" cy="72" r="3"/><circle cx="145" cy="38" r="2"/><circle cx="205" cy="68" r="3"/><circle cx="255" cy="42" r="2"/><path d="M0 154l58-42 52 30 56-59 62 71 72-46v82H0z"/>')+'</g><text x="22" y="166" class="shop-preview-label">'+name+'</text></svg>',
+      card:'<svg viewBox="0 0 300 190" role="img" aria-label="'+name+' profile card preview"><rect width="300" height="190" fill="#090d0f"/><rect x="42" y="26" width="216" height="138" rx="15" class="shop-card-shell shop-card-'+esc(preview)+'"/><rect x="42" y="26" width="216" height="44" rx="15" class="shop-card-cover shop-card-cover-'+esc(preview)+'"/><circle cx="82" cy="91" r="24" class="shop-card-avatar shop-card-avatar-'+esc(preview)+'"/><rect x="116" y="82" width="96" height="9" rx="4" class="shop-card-line"/><rect x="116" y="101" width="66" height="6" rx="3" class="shop-card-line muted"/><rect x="64" y="126" width="169" height="7" rx="3" class="shop-card-line muted"/><rect x="64" y="142" width="126" height="6" rx="3" class="shop-card-line muted"/><path d="M54 160h192" class="shop-card-detail"/><text x="150" y="176" text-anchor="middle" class="shop-preview-label">'+name+'</text></svg>',
+      bio:'<svg viewBox="0 0 300 190" role="img" aria-label="'+name+' bio style preview"><rect width="300" height="190" fill="#090d0f"/><rect x="34" y="24" width="232" height="142" rx="14" class="shop-bio-shell shop-bio-'+esc(preview)+'"/><text x="58" y="55" class="shop-bio-title">ABOUT ME</text><path d="M58 74h176M58 94h154M58 114h182M58 134h116" class="shop-bio-line"/><circle cx="225" cy="137" r="11" class="shop-bio-dot"/><path d="M48 150h204" class="shop-bio-detail"/><text x="150" y="176" text-anchor="middle" class="shop-preview-label">'+name+'</text></svg>',
+      emote:'<svg viewBox="0 0 300 190" role="img" aria-label="'+name+' emote preview"><defs><radialGradient id="'+uid+'\"><stop stop-color=\"#65e6ad\" stop-opacity=\".22\"/><stop offset=\"1\" stop-color=\"#090d0f\" stop-opacity=\"0\"/></radialGradient></defs><rect width=\"300\" height=\"190\" fill=\"#090d0f\"/><circle cx=\"150\" cy=\"95\" r=\"82\" fill=\"url(#'+uid+')\"/><g class=\"shop-emote-body\">'+(preview==='emote-dragon'?'<path d=\"M75 118c18-32 53-50 84-42 25 7 48 30 64 52-24-13-42-12-60 2-16-22-40-33-88-12z\"/><path d=\"M86 114l-38-28 15 55 35-12M214 112l42-30-18 58-34-15\"/><circle cx=\"128\" cy=\"99\" r=\"5\"/><circle cx=\"178\" cy=\"99\" r=\"5\"/><path d=\"M142 117l8 7 8-7\"/>':preview==='emote-ghost'?'<path d=\"M95 142V85c0-38 24-60 55-60s55 22 55 60v57l-20-18-18 18-17-18-18 18-18-18z\"/><circle cx=\"129\" cy=\"83\" r=\"7\"/><circle cx=\"171\" cy=\"83\" r=\"7\"/>':preview==='emote-fire'?'<path d=\"M150 22c16 35-12 47 11 72 17 18 45 38 23 71-15 22-55 25-80 4-30-26-22-61 4-84 2 29 14 37 25 47-5-40 14-54 17-110z\"/>':preview==='emote-cat'?'<path d=\"M92 136V87l-20-35 43 17c23-9 47-9 70 0l43-17-20 35v49c-31 20-85 20-116 0z\"/><circle cx=\"126\" cy=\"103\" r=\"7\"/><circle cx=\"174\" cy=\"103\" r=\"7\"/><path d=\"M142 120h16l-8 8z\"/>':'<path d=\"M96 131l21-78 33 35 33-35 21 78-54-18z\"/><circle cx=\"132\" cy=\"94\" r=\"6\"/><circle cx=\"168\" cy=\"94\" r=\"6\"/>')+'</g><text x=\"150\" y=\"174\" text-anchor=\"middle\" class=\"shop-preview-label\">'+name+'</text></svg>'
+    };
+    const renderCode=String(item.id||'ITEM').replace(/[^a-z0-9]/gi,'').slice(-3).toUpperCase()||'01';
+    return '<div class="sektor-shop-render render-'+esc(category)+' preview-'+esc(preview)+' item-'+esc(item.id)+'"><i class="sektor-shop-render-floor" aria-hidden="true"></i><i class="sektor-shop-render-orbit" aria-hidden="true"></i><span class="sektor-shop-render-index">'+esc(renderCode)+'</span><div class="sektor-shop-visual is-'+esc(category)+' preview-'+esc(preview)+' item-'+esc(item.id)+'">'+(svg[category]||svg.emote)+'</div><span class="sektor-shop-render-label">'+esc(item.name.toUpperCase())+'</span></div>';
+  };
   const giftInput=$('sektorGiftCode');
   const giftButton=$('sektorGiftRedeem');
   if(giftInput&&giftButton){
@@ -1766,17 +1909,82 @@ async function openSektorShop() {
   const grid=$('sektorShopGrid');
   const search=$('sektorShopSearch');
   const sort=$('sektorShopSort');
-  search.addEventListener('input',async()=>{
-    if(search.value.trim().toLowerCase()!=='theyseeyou'){
-      if(search.value.trim().toLowerCase()==='theyseeyouandiseethemwearethesameandwewillalwaysstaythatway'){
-        search.value='';
-        openGlobalOwnerChallenge();
-      }
+  const cartDock=$('sektorShopCartDock');
+  const cartCount=$('sektorShopCartCount');
+  const cartTotal=$('sektorShopCartTotal');
+  const viewCart=$('sektorShopViewCart');
+  const quickCheckout=$('sektorShopQuickCheckout');
+  const showShopToast=(message)=>{
+    modalCard?.querySelector('.sektor-shop-toast')?.remove();
+    const toast=document.createElement('div');
+    toast.className='sektor-shop-toast';
+    toast.innerHTML='<span aria-hidden="true">◆</span><div><strong>SEKTOR SHOP</strong><small>'+esc(message)+'</small></div>';
+    modalCard?.append(toast);
+    requestAnimationFrame(()=>toast.classList.add('is-visible'));
+    window.setTimeout(()=>{
+      toast.classList.remove('is-visible');
+      window.setTimeout(()=>toast.remove(),240);
+    },2400);
+  };
+  const updateCartDock=()=>{
+    const count=shopCart.length;
+    const total=shopCart.reduce((sum,item)=>sum+Number(item.price||0),0);
+    if(cartCount)cartCount.textContent=count+' item'+(count===1?'':'s');
+    if(cartTotal)cartTotal.textContent=total+' ◆';
+    if(quickCheckout)quickCheckout.disabled=count===0;
+    if(cartDock)cartDock.classList.toggle('has-items',count>0);
+  };
+  function completeShopCheckout(){
+    const total=shopCart.reduce((sum,item)=>sum+Number(item.price||0),0);
+    if(!shopCart.length)return;
+    if(Number(state.user.shopCredits||0)<total){
+      $('modalError').textContent='Not enough Sektor Credits.';
+      showShopToast('Not enough Sektor Credits.');
       return;
+    }
+    const credits=Math.max(0,Math.floor(Number(state.user.shopCredits||0)-total));
+    const cosmetics=[...new Set([...(state.user.cosmetics||[]),...shopCart.map(item=>item.id)])];
+    state.user.shopCredits=credits;
+    state.user.cosmetics=cosmetics;
+    saveLocalShopState({shopCredits:credits,cosmetics});
+    persistShopSession();
+    shopCart=[];
+    saveShopCart(shopCart);
+    updateCartDock();
+    $('modalError').textContent='Purchase complete. Your cosmetics are ready to equip.';
+    showShopToast('Purchase complete — your cosmetics are ready.');
+    render();
+  }
+  if(viewCart)viewCart.onclick=()=>{activeCategory='Cart';render();};
+  if(quickCheckout)quickCheckout.onclick=completeShopCheckout;
+  grid.addEventListener('pointermove',event=>{
+    const card=event.target.closest?.('.sektor-shop-card');
+    if(!card||event.pointerType==='touch')return;
+    const rect=card.getBoundingClientRect();
+    const x=(event.clientX-rect.left)/Math.max(1,rect.width);
+    const y=(event.clientY-rect.top)/Math.max(1,rect.height);
+    card.style.setProperty('--shop-tilt-x',((.5-y)*12).toFixed(2)+'deg');
+    card.style.setProperty('--shop-tilt-y',((x-.5)*14).toFixed(2)+'deg');
+    card.style.setProperty('--shop-glow-x',(x*100).toFixed(1)+'%');
+    card.style.setProperty('--shop-glow-y',(y*100).toFixed(1)+'%');
+  });
+  grid.addEventListener('pointerout',event=>{
+    const card=event.target.closest?.('.sektor-shop-card');
+    if(!card||card.contains(event.relatedTarget))return;
+    card.style.setProperty('--shop-tilt-x','0deg');
+    card.style.setProperty('--shop-tilt-y','0deg');
+  });
+  search.addEventListener('input',()=>{
+    const secret=search.value.trim().toLowerCase().replace(/[\s_-]+/g,'');
+    const fullOwnerSecret='theyseeyouandiseethemwearethesameandwewillalwaysstaythatway';
+    if(secret===fullOwnerSecret){
+      search.value='';
+      openGlobalOwnerChallenge();
     }
   });
   let activeCategory=categories[0];
   const render=()=>{
+    updateCartDock();
     tabs.innerHTML='';
     grid.replaceChildren();
     categories.forEach(category=>{
@@ -1809,9 +2017,7 @@ async function openSektorShop() {
         };
       });
       const checkout=$('sektorCartCheckout');
-      if(checkout)checkout.onclick=()=>{
-        $('modalError').textContent='Checkout requires a secure server endpoint.';
-      };
+      if(checkout)checkout.onclick=completeShopCheckout;
       return;
     }
     if(activeCategory==='Gift Codes'){
@@ -1869,7 +2075,7 @@ async function openSektorShop() {
         const card=document.createElement('article');
         card.className='sektor-shop-card sektor-featured-card';
         card.dataset.rarity=(item.rarity||'Common').toLowerCase();
-        card.innerHTML='<div class="sektor-featured-ribbon">FEATURED</div><div class="sektor-shop-preview '+esc(item.preview)+'" aria-hidden="true"><small class="sektor-shop-preview-label">'+esc(item.category.toUpperCase())+'</small><span>'+esc(item.name.slice(0,2).toUpperCase())+'</span></div><div class="sektor-shop-card-copy"><strong>'+esc(item.name)+'</strong><small>'+esc(item.description||item.category+' · '+(item.rarity||'Common'))+'</small></div>';
+        card.innerHTML='<div class="sektor-featured-ribbon">FEATURED</div><div class="sektor-shop-preview '+esc(item.preview)+'" aria-hidden="true"><small class="sektor-shop-preview-label">'+esc(item.category.toUpperCase())+'</small>'+shopPreviewVisual(item)+'</div><div class="sektor-shop-card-copy"><strong>'+esc(item.name)+'</strong><small>'+esc(item.description||item.category+' · '+(item.rarity||'Common'))+'</small></div>';
         const action=document.createElement('button');
         action.type='button';
         action.className='sektor-shop-action';
@@ -1924,8 +2130,19 @@ async function openSektorShop() {
             return;
           }
           action.disabled=true;
+          try{
+            const credits=Math.max(0,Math.floor(Number(state.user.shopCredits||0)-tier.price));
+            state.user.shopCredits=credits;
+            state.user.membershipTier=tier.id;
+            saveLocalShopState({shopCredits:credits,membershipTier:tier.id});
+            persistShopSession();
+            $('sektorCredits').textContent=String(credits);
+            $('modalError').textContent=tier.name+' membership unlocked.';
+            render();
+          }catch(error){
+            $('modalError').textContent=error.message||'Could not purchase that membership.';
             action.disabled=false;
-            $('modalError').textContent='Membership purchases require a secure server endpoint.';
+          }
         };
         card.append(action);
         grid.append(card);
@@ -1970,28 +2187,42 @@ async function openSektorShop() {
         item.category==='Banner effect'?'BANNER':
         item.category==='Card theme'?'CARD':
         item.category==='Bio style'?'BIO':'EMOTE';
-      card.innerHTML='<div class="sektor-shop-preview '+esc(item.preview)+'" aria-hidden="true"><small class="sektor-shop-preview-label">'+previewLabel+'</small><span>'+esc(item.name.slice(0,2).toUpperCase())+'</span>'+((owned||equipped)?'<small class="sektor-shop-owned">'+(equipped?'Equipped':owned?'Owned':'')+'</small>':'')+'</div><div class="sektor-shop-card-copy"><strong>'+esc(item.name)+'</strong><small>'+esc(item.description||item.category+' · '+(item.rarity||'Common'))+'</small></div>';
+      card.innerHTML='<div class="sektor-shop-preview '+esc(item.preview)+'" aria-hidden="true"><small class="sektor-shop-preview-label">'+previewLabel+'</small>'+shopPreviewVisual(item)+((owned||equipped)?'<small class="sektor-shop-owned">'+(equipped?'Equipped':owned?'Owned':'')+'</small>':'')+'</div><div class="sektor-shop-card-copy"><strong>'+esc(item.name)+'</strong><small>'+esc(item.description||item.category+' · '+(item.rarity||'Common'))+'</small></div>';
       const action=document.createElement('button');
       action.type='button';
       action.className='sektor-shop-action';
       if(equipped){
         action.textContent='Unequip';
         action.onclick=async()=>{
-          $('modalError').textContent='Cosmetic changes require a secure server endpoint.';
+          const next={...state.user.equippedCosmetics};
+          delete next[categoryKey];
+          state.user.equippedCosmetics=next;
+          saveLocalShopState({equippedCosmetics:next});
+          persistShopSession();
+          $('modalError').textContent=item.name+' unequipped.';
+          render();
         };
       }else if(owned){
         action.textContent='Equip';
         action.onclick=async()=>{
-          $('modalError').textContent='Cosmetic changes require a secure server endpoint.';
+          const next={...state.user.equippedCosmetics,[categoryKey]:suffix};
+          state.user.equippedCosmetics=next;
+          saveLocalShopState({equippedCosmetics:next});
+          persistShopSession();
+          $('modalError').textContent=item.name+' equipped.';
+          render();
         };
       }else{
         action.innerHTML='<span>'+item.price+'</span> ◆';
         action.onclick=()=>{
-          if(!shopCart.some(entry=>entry.id===item.id)){
+          const alreadyInCart=shopCart.some(entry=>entry.id===item.id);
+          if(!alreadyInCart){
             shopCart=[...shopCart,{id:item.id,name:item.name,price:item.price,category:item.category,preview:item.preview,rarity:item.rarity}];
             saveShopCart(shopCart);
           }
-          $('modalError').textContent=item.name+' added to your cart.';
+          updateCartDock();
+          $('modalError').textContent=alreadyInCart?item.name+' is already in your cart.':item.name+' added to your cart.';
+          showShopToast(alreadyInCart?item.name+' is already in your cart.':item.name+' added to your cart.');
           render();
         };
       }
@@ -2015,6 +2246,17 @@ async function openSektorShop() {
   search.addEventListener('input',render);
   sort.addEventListener('change',render);
   els.modal.hidden=false;
+  els.modalBody.scrollTop=0;
+  modalCard.scrollTop=0;
+  modalCard?.scrollTo?.({top:0,left:0,behavior:'instant'});
+  requestAnimationFrame(()=>{
+    els.modalBody.scrollTop=0;
+    modalCard.scrollTop=0;
+  });
+  window.setTimeout(()=>{
+    els.modalBody.scrollTop=0;
+    modalCard.scrollTop=0;
+  },60);
   render();
 }
 async function showApp() { applyProfileTheme(); els.authView.hidden = true; els.appView.hidden = false; els.logout.textContent = state.user.username.slice(0,2).toUpperCase(); updateSavedMessageCount(); await ensureFirebaseAccess(); startOnlinePresence(); loadFriends(); await loadServers(); const joinCode = new URLSearchParams(location.search).get('join'); if (joinCode) { const existing = state.servers.find(server => String(server.code).toUpperCase() === joinCode.toUpperCase()); if (existing) selectServer(existing.code); else openJoinServerModal(joinCode); } }
@@ -2029,6 +2271,7 @@ showApp=async function() {
   const profileKey=new URLSearchParams(location.search).get('profile');
   if(profileKey)openUserProfile(profileKey);
 };
+initSektorShop();
 function showAuth() { els.authView.hidden = false; els.appView.hidden = true; }
 function avatarMarkup(user, className) { const image = user && user.avatar; return image ? '<div class="' + className + ' has-image"><img src="' + esc(image) + '" alt=""></div>' : '<div class="' + className + '">' + esc((user && user.name || state.user.username).slice(0,2).toUpperCase()) + '</div>'; }
 function showError(message) { if (els.authError) els.authError.textContent = message; console.error('[Sektor]', message); }
@@ -2045,6 +2288,25 @@ function deletedServerCodes() {
     console.error('[Sektor] Could not read deleted server records.', error);
     return [];
   }
+}
+function leftServerCodes() {
+  try{
+    const codes=JSON.parse(localStorage.getItem('vusServersLeft')||'[]');
+    return Array.isArray(codes)?codes.filter(code=>typeof code==='string'):[];
+  }catch(error){
+    return [];
+  }
+}
+function markServerLeft(code) {
+  const normalized=String(code||'').toUpperCase();
+  if(!normalized)return;
+  const codes=leftServerCodes();
+  if(!codes.some(saved=>String(saved).toUpperCase()===normalized))localStorage.setItem('vusServersLeft',JSON.stringify([...codes,normalized]));
+}
+function unmarkServerLeft(code) {
+  const normalized=String(code||'').toUpperCase();
+  if(!normalized)return;
+  localStorage.setItem('vusServersLeft',JSON.stringify(leftServerCodes().filter(saved=>String(saved).toUpperCase()!==normalized)));
 }
 function markServerDeleted(code) {
   const normalizedCode = String(code).toUpperCase();
@@ -2114,16 +2376,9 @@ async function openExploreServers() {
       action.onclick=async()=>{
         action.disabled=true;
         try{
-          if(!server.localOnly){
-            await db.ref('serverMeta/'+server.code+'/members/'+state.user.key).set({key:state.user.key,name:state.user.username,avatar:state.user.avatar||'',joinedAt:firebase.database.ServerValue.TIMESTAMP});
-          }
-          if(!state.servers.some(entry=>entry.code===server.code)) state.servers=[...state.servers,server];
-          joinedCodes.add(String(server.code).toUpperCase());
-          localStorage.setItem('vusServersJoined',JSON.stringify([...joinedCodes]));
           els.modal.hidden=true;
           els.modal.querySelector('.modal-card')?.classList.remove('explore-server-modal');
-          renderServerRail();
-          await selectServer(server.code);
+          await joinResolvedServer(server);
         }catch(error){
           action.disabled=false;
           document.getElementById('modalError')?.replaceChildren();
@@ -2140,11 +2395,15 @@ async function openExploreServers() {
 }
 async function loadServers() {
   const deleted = new Set(deletedServerCodes().map(code => code.toUpperCase()));
-  const joined = JSON.parse(localStorage.getItem('vusServersJoined') || '[]')
-    .filter(code => !deleted.has(String(code).toUpperCase()));
+  const joined = new Set(JSON.parse(localStorage.getItem('vusServersJoined') || '[]')
+    .filter(code => !deleted.has(String(code).toUpperCase()))
+    .map(code=>String(code).toUpperCase()));
+  const left=new Set(leftServerCodes().map(code=>String(code).toUpperCase()));
   const visible = server => !deleted.has(String(server.code || '').toUpperCase()) &&
+    !left.has(String(server.code || '').toUpperCase()) &&
     (!(server.bans && server.bans[state.user.key])||isGlobalOwner()) &&
-    (server.ownerKey === state.user.key || isGlobalOwner() || joined.includes(server.code));
+    (server.ownerKey === state.user.key || server.ownerAccountKey === state.user.key || isGlobalOwner() || joined.has(String(server.code||'').toUpperCase()) ||
+      !!server.invitedFriends?.[state.user.key]);
   const savedLocally = localServers().filter(visible).filter(server => !/^TEST-/.test(server.code || ''));
   let useLocalTestServer = false;
   try {
@@ -2168,7 +2427,49 @@ async function loadServers() {
   if (state.activeView !== 'server') return;
   if (state.servers[0]) selectServer(state.servers[0].code); else clearServer();
 }
-function openCreateServerModal() { els.modalTitle.textContent = 'Create a server'; els.modalBody.innerHTML = '<label class="modal-label" for="newServerName">Server name</label><input id="newServerName" class="modal-input" maxlength="32" placeholder="My community"><label class="modal-label" for="newServerColor">Accent color</label><input id="newServerColor" class="modal-color" type="color" value="#5865d9"><div id="modalError" class="error"></div><button id="confirmServer" class="primary-btn">Create server</button>'; els.modal.hidden = false; document.getElementById('newServerName').focus(); document.getElementById('confirmServer').onclick = confirmCreateServer; }
+function openCreateServerModal() {
+  els.modalTitle.textContent='Create a server';
+  const modalCard=els.modal.querySelector('.modal-card');
+  modalCard?.classList.remove('sektor-shop-modal','sektor-profile-modal','sektor-server-setup-modal','sektor-server-settings-modal','sektor-server-join-modal');
+  modalCard?.classList.add('sektor-server-setup-modal');
+  const friendOptions=(state.friends||[]).map(friend=>'<label class="server-setup-friend"><input type="checkbox" value="'+esc(friend.key)+'"><span>'+friendAvatarMarkup(friend)+'</span><span><strong>'+esc(friend.username||'Friend')+'</strong><small>Invite to this server</small></span></label>').join('');
+  els.modalBody.innerHTML='<header class="server-setup-hero"><div><span>SEKTOR / SERVER SETUP</span><strong>Build a space people want to return to.</strong><small>Answer a few questions and Sektor will create the first channels for you.</small></div><b>01</b></header><div class="server-setup-layout"><section class="server-setup-main"><div class="server-setup-step"><span>01</span><div><strong>Identity</strong><small>Name the place and tell us what it is for.</small></div></div><label class="modal-label" for="newServerName">Server name</label><input id="newServerName" class="modal-input" maxlength="32" placeholder="My community"><label class="modal-label" for="newServerPurpose">What is this server for?</label><select id="newServerPurpose" class="modal-input"><option value="community">Community · friends and conversation</option><option value="gaming">Gaming · squads and matchmaking</option><option value="music">Music · listening and sharing</option><option value="art">Art · showcase and feedback</option><option value="study">Study · resources and focus</option><option value="other">Other · build it your way</option></select><label class="modal-label" for="newServerDescription">Description</label><textarea id="newServerDescription" class="modal-input server-setup-description" maxlength="160" rows="3" placeholder="What makes this server special?"></textarea><label class="modal-label" for="newServerColor">Accent color</label><input id="newServerColor" class="modal-color" type="color" value="#65e6ad"><div class="server-setup-step"><span>02</span><div><strong>Access</strong><small>Choose who can enter and whether age is restricted.</small></div></div><label class="server-setup-toggle"><span><strong>Invite-only server</strong><small>Require an invite code for every join</small></span><input id="newServerInviteOnly" type="checkbox"></label><label class="server-setup-toggle"><span><strong>Age restriction</strong><small>Set the minimum age for this community</small></span><input id="newServerAgeRestricted" type="checkbox"></label><div id="newServerAgeWrap" class="server-setup-age" hidden><label class="modal-label" for="newServerMinimumAge">Minimum age</label><select id="newServerMinimumAge" class="modal-input"><option value="13">13+</option><option value="16">16+</option><option value="18" selected>18+</option><option value="21">21+</option></select></div><div class="server-setup-step"><span>03</span><div><strong>People</strong><small>Invite friends now, or add them later.</small></div></div><div class="server-setup-friends">'+(friendOptions||'<div class="server-setup-empty">No friends are available yet. You can invite people after the server is created.</div>')+'</div><div class="server-setup-step"><span>04</span><div><strong>Boost</strong><small>Set up a supporter rank and perks.</small></div></div><label class="server-setup-toggle"><span><strong>Set up Server Boost</strong><small>Enable a supporter rank and custom booster perks</small></span><input id="newServerBoost" type="checkbox"></label><div id="newServerBoostWrap" class="server-setup-boost" hidden><label class="modal-label" for="newServerBoostTitle">Boost name</label><input id="newServerBoostTitle" class="modal-input" maxlength="32" placeholder="Supporter Boost"><label class="modal-label" for="newServerBoostRank">Rank name</label><input id="newServerBoostRank" class="modal-input" maxlength="100" placeholder="Server Booster"></div><div id="modalError" class="error"></div><button id="confirmServer" class="primary-btn" type="button">Create my server <span aria-hidden="true">↗</span></button></section><aside class="server-setup-preview"><span>LIVE PREVIEW</span><div class="server-setup-preview-card"><div class="server-setup-preview-cover"></div><div class="server-setup-preview-icon" id="newServerPreviewIcon">S</div><strong id="newServerPreviewName">Your server</strong><small id="newServerPreviewPurpose">Community</small><p id="newServerPreviewDescription">A new place built around your people.</p><div class="server-setup-preview-tags"><span id="newServerPreviewAge">All ages</span><span id="newServerPreviewAccess">Open join</span><span id="newServerPreviewBoost">No boost</span></div></div></aside></div>';
+  els.modal.hidden=false;
+  const nameInput=document.getElementById('newServerName');
+  const purposeInput=document.getElementById('newServerPurpose');
+  const descriptionInput=document.getElementById('newServerDescription');
+  const ageRestrictedInput=document.getElementById('newServerAgeRestricted');
+  const ageWrap=document.getElementById('newServerAgeWrap');
+  const minimumAgeInput=document.getElementById('newServerMinimumAge');
+  const boostInput=document.getElementById('newServerBoost');
+  const boostWrap=document.getElementById('newServerBoostWrap');
+  const previewName=document.getElementById('newServerPreviewName');
+  const previewPurpose=document.getElementById('newServerPreviewPurpose');
+  const previewDescription=document.getElementById('newServerPreviewDescription');
+  const previewIcon=document.getElementById('newServerPreviewIcon');
+  const previewAge=document.getElementById('newServerPreviewAge');
+  const previewAccess=document.getElementById('newServerPreviewAccess');
+  const previewBoost=document.getElementById('newServerPreviewBoost');
+  const updatePreview=()=>{
+    const name=nameInput.value.trim();
+    previewName.textContent=name||'Your server';
+    previewIcon.textContent=(name||'S').slice(0,2).toUpperCase();
+    previewPurpose.textContent=purposeInput.options[purposeInput.selectedIndex].text.split(' · ')[0];
+    previewDescription.textContent=descriptionInput.value.trim()||'A new place built around your people.';
+    previewAge.textContent=ageRestrictedInput.checked?minimumAgeInput.value+'+ only':'All ages';
+    previewAccess.textContent=document.getElementById('newServerInviteOnly').checked?'Invite only':'Open join';
+    previewBoost.textContent=boostInput.checked?'Boost ready':'No boost';
+    ageWrap.hidden=!ageRestrictedInput.checked;
+    boostWrap.hidden=!boostInput.checked;
+  };
+  [nameInput,purposeInput,descriptionInput,ageRestrictedInput,minimumAgeInput,boostInput,document.getElementById('newServerInviteOnly')].forEach(control=>{
+    control.addEventListener('input',updatePreview);
+    control.addEventListener('change',updatePreview);
+  });
+  updatePreview();
+  nameInput.focus();
+  document.getElementById('confirmServer').onclick=confirmCreateServer;
+}
 async function confirmCreateServer() {
   const nameInput = document.getElementById('newServerName');
   const error = document.getElementById('modalError');
@@ -2178,7 +2479,51 @@ async function confirmCreateServer() {
   button.disabled = true;
   const ref = db.ref('serverMeta').push();
   const code = ref.key.slice(-8).toUpperCase();
-  const meta = { name:name.slice(0,32), ownerKey:String(firebaseAuth.currentUser?.uid||state.user.key), ownerAccountKey:state.user.key, ownerName:state.user.username, accent:document.getElementById('newServerColor').value, createdAt:firebase.database.ServerValue.TIMESTAMP, channels:{ general:{name:'general',type:'text',topic:'A place to talk.'}, announcements:{name:'announcements',type:'announcement',topic:'Owner updates only.'}, lounge:{name:'Lounge',type:'voice',topic:'Hang out together.'} }, ranks:{} };
+  const purpose=document.getElementById('newServerPurpose').value;
+  const description=document.getElementById('newServerDescription').value.trim().slice(0,160);
+  const ageRestricted=document.getElementById('newServerAgeRestricted').checked;
+  const minimumAge=ageRestricted?Math.max(13,Math.min(21,Number(document.getElementById('newServerMinimumAge').value)||18)):0;
+  const inviteOnly=document.getElementById('newServerInviteOnly').checked;
+  const boostEnabled=document.getElementById('newServerBoost').checked;
+  const invitedFriends=Object.fromEntries([...document.querySelectorAll('.server-setup-friend input:checked')].map(input=>{
+    const friend=(state.friends||[]).find(item=>item.key===input.value);
+    return [input.value,{username:friend?.username||'Friend',invitedAt:Date.now()}];
+  }));
+  const purposeChannels={
+    gaming:{general:{name:'general',type:'text',topic:'Squads, games, and good chaos.'},looking_for_group:{name:'looking-for-group',type:'text',topic:'Find your next squad.'},announcements:{name:'announcements',type:'announcement',topic:'Server updates.'},lounge:{name:'Lounge',type:'voice',topic:'Hang out together.'}},
+    music:{general:{name:'general',type:'text',topic:'Talk about what you are listening to.'},listening_room:{name:'listening-room',type:'voice',topic:'Listen together.'},announcements:{name:'announcements',type:'announcement',topic:'Releases and events.'},lounge:{name:'Lounge',type:'voice',topic:'Hang out together.'}},
+    art:{general:{name:'general',type:'text',topic:'Share ideas and feedback.'},showcase:{name:'showcase',type:'text',topic:'Show your latest work.'},announcements:{name:'announcements',type:'announcement',topic:'Events and prompts.'},lounge:{name:'Lounge',type:'voice',topic:'Create together.'}},
+    study:{general:{name:'general',type:'text',topic:'Study together.'},resources:{name:'resources',type:'text',topic:'Notes, links, and useful files.'},announcements:{name:'announcements',type:'announcement',topic:'Schedules and updates.'},lounge:{name:'focus-room',type:'voice',topic:'Quiet focus room.'}},
+    other:{general:{name:'general',type:'text',topic:'A place to talk.'},announcements:{name:'announcements',type:'announcement',topic:'Owner updates only.'},lounge:{name:'Lounge',type:'voice',topic:'Hang out together.'}},
+    community:{general:{name:'general',type:'text',topic:'A place to talk.'},introductions:{name:'introductions',type:'text',topic:'Introduce yourself.'},announcements:{name:'announcements',type:'announcement',topic:'Owner updates only.'},lounge:{name:'Lounge',type:'voice',topic:'Hang out together.'}}
+  };
+  const meta={
+    name:name.slice(0,32),
+    ownerKey:String(firebaseAuth.currentUser?.uid||state.user.key),
+    ownerAccountKey:state.user.key,
+    ownerName:state.user.username,
+    accent:document.getElementById('newServerColor').value,
+    purpose,
+    description,
+    ageRestricted,
+    minimumAge,
+    nsfw:ageRestricted,
+    inviteOnly,
+    visibility:inviteOnly?'private':'public',
+    invitedFriends,
+    createdAt:firebase.database.ServerValue.TIMESTAMP,
+    channels:purposeChannels[purpose]||purposeChannels.community,
+    ranks:{},
+    boost:{
+      enabled:boostEnabled,
+      title:boostEnabled?(document.getElementById('newServerBoostTitle').value.trim().slice(0,32)||'Server Boost'):'Server Boost',
+      description:boostEnabled?'Unlock a supporter rank and custom booster perks.':'',
+      emoji:'',
+      rankName:boostEnabled?(document.getElementById('newServerBoostRank').value.trim().slice(0,100)||'Server Booster'):'Server Booster',
+      rankColor:'#65e6ad',
+      channelId:''
+    }
+  };
   let localOnly = false;
   try {
     await ensureFirebaseAccess();
@@ -2218,7 +2563,14 @@ async function selectServer(code) {
   try {
     await clearSubscriptions();
     closePrivateDm();
-    state.server = state.servers.find(server => server.code === code);
+    state.server = state.servers.find(server => String(server.code).toUpperCase() === String(code).toUpperCase());
+    if(!state.server){
+      const local=localServers().find(server=>String(server.code).toUpperCase()===String(code).toUpperCase());
+      if(local){
+        state.server={...local,localOnly:true};
+        state.servers=[...state.servers.filter(server=>String(server.code).toUpperCase()!==String(code).toUpperCase()),state.server];
+      }
+    }
       applyProfileTheme();
     state.lastServerCode=code;
     channelReadAt = loadChannelReadState(state.server);
@@ -2226,6 +2578,23 @@ async function selectServer(code) {
     updateEditModeUi();
     state.channel = 'general';
     if (!state.server) return;
+    if (!isServerOwner()&&!isGlobalOwner()&&state.server.ageRestricted) {
+      const birthday=String(state.user.birthday||'');
+      const parsedBirthDate=/^\d{4}-\d{2}-\d{2}$/.test(birthday)?new Date(birthday+'T00:00:00'):null;
+      const birthDate=parsedBirthDate&&!Number.isNaN(parsedBirthDate.getTime())?parsedBirthDate:null;
+      const today=new Date();
+      let age=birthDate?today.getFullYear()-birthDate.getFullYear():-1;
+      if(birthDate&&(today.getMonth()<birthDate.getMonth()||(today.getMonth()===birthDate.getMonth()&&today.getDate()<birthDate.getDate())))age--;
+      const minimumAge=Math.max(13,Math.min(21,Number(state.server.minimumAge)||18));
+      if(!birthDate||age<minimumAge) {
+        showError('This server requires members to be '+minimumAge+' or older.');
+        state.servers=state.servers.filter(server=>server.code!==code);
+        state.server=null;
+        renderServerRail();
+        clearServer();
+        return;
+      }
+    }
     if (state.server.bans && state.server.bans[state.user.key]&&!isGlobalOwner()) {
       state.servers=state.servers.filter(server=>server.code!==code);
       els.channelTopic.textContent='You are banned from this server.';
@@ -2294,28 +2663,147 @@ async function selectServer(code) {
     presenceRef.onDisconnect().remove()
       .then(() => {
         if (navigationVersion !== state.navigationVersion || state.activeView !== 'server') return;
-        return presenceRef.set({key:state.user.key,name:state.user.username,avatar:state.user.avatar || ''}).then(async()=>{
-          if (navigationVersion!==state.navigationVersion||state.activeView!=='server'||state.server?.code!==code||(!isGlobalOwner()&&state.server.bans?.[state.user.key])) return;
-          const memberRef=db.ref('serverMeta/'+code+'/members/'+state.user.key);
-          const memberSnapshot=await memberRef.get();
-          if (navigationVersion!==state.navigationVersion||state.activeView!=='server'||state.server?.code!==code||(!isGlobalOwner()&&state.server.bans?.[state.user.key])) return;
-          const existingMember=memberSnapshot.val()||{};
-          await memberRef.update({key:state.user.key,name:state.user.username,avatar:state.user.avatar||'',joinedAt:existingMember.joinedAt||firebase.database.ServerValue.TIMESTAMP});
-        });
+        return presenceRef.set({key:state.user.key,name:state.user.username,avatar:state.user.avatar || ''});
       })
       .catch(error => {
         if (navigationVersion === state.navigationVersion && state.activeView === 'server') {
-          console.error('[Sektor] Could not update server presence.', error);
-          showError('Could not update online server presence.');
+          console.warn('[Sektor] Server presence unavailable; using local presence.',error);
+          state.serverPresence={[state.user.key]:{key:state.user.key,name:state.user.username,avatar:state.user.avatar||''}};
+          renderMembers(state.serverPresence);
         }
       });
   } catch (error) {
     if (navigationVersion === state.navigationVersion) showError(error.message || 'Could not open that server.');
   }
 }
-async function openJoinServerModal(inviteCode = '') { els.modalTitle.textContent = 'Join a server'; els.modalBody.innerHTML = '<label class="modal-label" for="joinCode">Invite code</label><input id="joinCode" class="modal-input" maxlength="20" placeholder="Paste an invite code"><div id="modalError" class="error"></div><button id="confirmJoin" class="primary-btn">Join server</button>'; els.modal.hidden = false; const codeInput = document.getElementById('joinCode'); codeInput.value = inviteCode; codeInput.focus(); document.getElementById('confirmJoin').onclick = async () => { const code = codeInput.value.trim().toUpperCase(); const error = document.getElementById('modalError'); if (!code) { error.textContent = 'Enter an invite code.'; return; } try { const local = localServers().find(server => String(server.code).toUpperCase() === code); const snap = local ? null : await db.ref('serverMeta/' + safe(code)).get(); if (!local && !snap.exists()) throw new Error('Server not found.'); const joinedServer = local || {code,...snap.val()}; state.servers = [...state.servers.filter(server => String(server.code).toUpperCase() !== code), joinedServer]; els.modal.hidden = true; await selectServer(joinedServer.code); } catch (joinError) { error.textContent = joinError.message || 'Could not join server.'; } }; }
+function showServerJoinExperience(server,onJoin) {
+  const experience=document.getElementById('serverJoinExperience');
+  if(!experience||!server)return;
+  const purpose=String(server.purpose||'community').replace(/(^|-)([a-z])/g,(match,prefix,letter)=>prefix==='-'?' '+letter.toUpperCase():letter.toUpperCase());
+  document.getElementById('serverJoinName').textContent=server.name||'Your server';
+  document.getElementById('serverJoinDescription').textContent=server.description||'A new place built around your people.';
+  document.getElementById('serverJoinPurpose').textContent=purpose.toUpperCase();
+  document.getElementById('serverJoinCode').textContent='INVITE / '+(server.code||'----');
+  document.getElementById('serverJoinIcon').textContent=(server.name||'S').slice(0,2).toUpperCase();
+  document.getElementById('serverJoinMeta').textContent='SERVER / '+String(server.code||'01').slice(-2);
+  document.getElementById('serverJoinMemberCount').textContent=String(Object.keys(server.members||{}).length||Object.keys(state.serverMembers||{}).length||1);
+  document.getElementById('serverJoinChannelCount').textContent=String(Object.keys(server.channels||{}).length||3);
+  document.getElementById('serverJoinRankCount').textContent=String(Object.keys(server.ranks||{}).length||0);
+  document.getElementById('serverJoinStory').textContent=server.description||server.welcomeMessage||'A community built around shared interests, ideas, and good conversations.';
+  const inviteCardContainer=document.getElementById('serverJoinInviteCard');
+  if(inviteCardContainer){
+    inviteCardContainer.replaceChildren();
+    const inviteCard=serverInviteMarkup(server);
+    const inviteButton=inviteCard.querySelector('.server-invite-join');
+    if(inviteButton){
+      inviteButton.textContent='Joined';
+      inviteButton.disabled=true;
+      inviteButton.classList.add('is-joined');
+    }
+    inviteCardContainer.append(inviteCard);
+  }
+  experience.hidden=false;
+  const scroll=experience.querySelector('.server-join-scroll');
+  if(scroll)scroll.scrollTop=0;
+  document.body.classList.add('server-join-open');
+  requestAnimationFrame(()=>experience.classList.add('is-visible'));
+  const close=()=>{
+    experience.classList.remove('is-visible');
+    document.body.classList.remove('server-join-open');
+    window.setTimeout(()=>{experience.hidden=true;},420);
+  };
+  document.getElementById('serverJoinClose').onclick=close;
+  const enter=document.getElementById('serverJoinEnter');
+  enter.disabled=false;
+  enter.onclick=async()=>{
+    enter.disabled=true;
+    try{
+      if(typeof onJoin==='function')await onJoin();
+      if(!state.server||String(state.server.code).toUpperCase()!==String(server.code).toUpperCase()){
+        state.server=state.servers.find(item=>String(item.code).toUpperCase()===String(server.code).toUpperCase())||server;
+      }
+      if(!state.server)throw new Error('The server could not be opened.');
+      close();
+      window.setTimeout(()=>els.messageInput?.focus(),440);
+    }catch(error){
+      enter.disabled=false;
+      showError(error.message||'Could not join this server.');
+    }
+  };
+}
+async function openJoinServerModal(inviteCode = '') {
+  els.modalTitle.textContent='Join a server';
+  const modalCard=els.modal.querySelector('.modal-card');
+  modalCard?.classList.remove('sektor-shop-modal','sektor-profile-modal','sektor-server-setup-modal','sektor-server-settings-modal','sektor-server-join-modal');
+  modalCard?.classList.add('sektor-server-join-modal');
+  els.modalBody.innerHTML='<header class="server-join-hero"><div><span>SEKTOR / JOIN</span><strong>Step into a world.</strong><small>Enter an invite code to preview the server exactly as it appears in a /code: message.</small></div><b>01</b></header><div class="server-join-layout"><section><label class="modal-label" for="joinCode">Server invite code</label><div class="server-join-code-row"><input id="joinCode" class="modal-input" maxlength="20" placeholder="Paste invite code" autocomplete="off"><button id="confirmJoin" class="primary-btn" type="button">Preview server <span aria-hidden="true">↗</span></button></div><div id="modalError" class="error"></div><div class="server-join-note"><i></i><span>INVITE VERIFIED LOCALLY</span></div><div id="serverJoinResolvedCard" class="server-join-resolved-card"></div></section><aside><span>LIVE PREVIEW</span><div class="server-join-preview"><div class="server-join-preview-grid"></div><b id="serverJoinPreviewIcon">S</b><strong id="serverJoinPreviewName">Your server</strong><small id="serverJoinPreviewCode">INVITE / ----</small></div></aside></div>';
+  els.modal.hidden=false;
+  const codeInput=document.getElementById('joinCode');
+  const confirm=document.getElementById('confirmJoin');
+  const error=document.getElementById('modalError');
+  const previewName=document.getElementById('serverJoinPreviewName');
+  const previewCode=document.getElementById('serverJoinPreviewCode');
+  const previewIcon=document.getElementById('serverJoinPreviewIcon');
+  const resolvedCard=document.getElementById('serverJoinResolvedCard');
+  codeInput.value=inviteCode;
+  const updatePreview=()=>{
+    const code=codeInput.value.trim().toUpperCase();
+    previewCode.textContent='INVITE / '+(code||'----');
+    previewIcon.textContent=(code||'S').slice(0,2);
+  };
+  codeInput.addEventListener('input',updatePreview);
+  updatePreview();
+  codeInput.focus();
+  confirm.onclick=async()=>{
+    const code=codeInput.value.trim().toUpperCase();
+    error.textContent='';
+    if(!code){error.textContent='Enter an invite code.';return;}
+    confirm.disabled=true;
+    try{
+      const local=localServers().find(server=>String(server.code).toUpperCase()===code);
+      const snap=local?null:await db.ref('serverMeta/'+safe(code)).get();
+      if(!local&&!snap.exists())throw new Error('Server not found.');
+      const joinedServer=local||{code,...snap.val()};
+      previewName.textContent=joinedServer.name||'Your server';
+      previewIcon.textContent=(joinedServer.name||code).slice(0,2).toUpperCase();
+      resolvedCard.replaceChildren(serverInviteMarkup(joinedServer));
+      const inviteJoin=resolvedCard.querySelector('.server-invite-join');
+      if(inviteJoin){
+        inviteJoin.textContent='Join server';
+        inviteJoin.onclick=async()=>{
+          inviteJoin.disabled=true;
+          try{
+            await joinResolvedServer(joinedServer);
+          }catch(joinError){
+            inviteJoin.disabled=false;
+            error.textContent=joinError.message||'Could not join server.';
+          }
+        };
+      }
+      confirm.disabled=false;
+      confirm.textContent='Preview updated';
+      confirm.disabled=true;
+    }catch(joinError){
+      error.textContent=joinError.message||'Could not join server.';
+      confirm.disabled=false;
+    }
+  };
+}
+
+async function joinResolvedServer(server) {
+  if(!server||!server.code)throw new Error('Server invite is unavailable.');
+  unmarkServerLeft(server.code);
+  state.servers=[...state.servers.filter(item=>String(item.code).toUpperCase()!==String(server.code).toUpperCase()),server];
+  state.server=server;
+  const joined=JSON.parse(localStorage.getItem('vusServersJoined')||'[]');
+  localStorage.setItem('vusServersJoined',JSON.stringify([...new Set([...joined.map(code=>String(code).toUpperCase()),String(server.code).toUpperCase()])]));
+  renderServerRail();
+  els.modal.hidden=true;
+  await selectServer(server.code);
+}
 const profileThemeOptions=[
   {id:'nexus',name:'Nexus Night',colors:['#65e6ad','#101820'],description:'Graphite with mint highlights'},
+  {id:'gold',name:'Sektor Gold',colors:['#ffd66b','#20170a'],description:'Imperial gold, black, and molten highlights'},
   {id:'rainbow',name:'Rainbow',colors:['#ff668f','#51c7dc'],description:'Prismatic accents over midnight'},
   {id:'ocean',name:'Ocean',colors:['#82c8ff','#0c1623'],description:'Deep blue and clear cyan'},
   {id:'daylight',name:'Daylight',colors:['#187a5e','#e9eff1'],description:'Bright, cool green-gray'},
@@ -2395,15 +2883,15 @@ const sektorCosmetics=[
   {id:'ring-supernova',category:'Avatar ring',name:'Supernova Halo',price:480,preview:'ring-rainbow',rarity:'Mythic',description:'A full-spectrum stellar ring forged for maximum profile impact.'},
   {id:'ring-emerald',category:'Avatar ring',name:'Emerald Eclipse',price:390,preview:'ring-mint',rarity:'Legendary',description:'Deep emerald energy with a luminous eclipse pulse.'},
   {id:'effect-nova',category:'Profile effect',name:'Nova Burst',price:420,preview:'effect-lightning',rarity:'Mythic',description:'Explosive starbursts orbit your entire profile.'},
-  {id:'effect-aurora',category:'Profile effect',name:'Aurora Veil',price:360,preview:'effect-sparkles',rarity:'Legendary',description:'A flowing polar-light veil with prismatic particles.'},
+  {id:'effect-aurora',category:'Profile effect',name:'Aurora Veil',price:360,preview:'effect-aurora',rarity:'Legendary',description:'A flowing polar-light veil with prismatic particles.'},
   {id:'name-starlight',category:'Name effect',name:'Starlight Script',price:360,preview:'name-ice',rarity:'Legendary',description:'Crystal-white name lettering wrapped in starlight.'},
   {id:'name-ember',category:'Name effect',name:'Ember Signature',price:330,preview:'name-gold',rarity:'Legendary',description:'Molten-gold letters that glow like a heated signature.'},
   {id:'banner-cosmos',category:'Banner effect',name:'Cosmos Horizon',price:440,preview:'banner-aurora',rarity:'Mythic',description:'Animated nebula light across your profile banner.'},
   {id:'banner-vortex',category:'Banner effect',name:'Vortex Signal',price:380,preview:'banner-rgb',rarity:'Legendary',description:'A pulsing RGB vortex for elite profile covers.'},
   {id:'card-prismatic',category:'Card theme',name:'Prismatic Obsidian',price:460,preview:'card-galaxy',rarity:'Mythic',description:'Obsidian glass fractured with moving spectral color.'},
   {id:'bio-constellation',category:'Bio style',name:'Constellation Bio',price:390,preview:'bio-neon',rarity:'Legendary',description:'A neon constellation frame for About Me text.'},
-  {id:'emote-angel',category:'Profile emote',name:'Nova Angel',price:420,preview:'emote-spark',rarity:'Mythic',description:'A radiant angel emote with orbiting halo effects.'},
-  {id:'emote-pixel',category:'Profile emote',name:'Pixel Phantom',price:310,preview:'emote-ghost',rarity:'Legendary',description:'A glitching retro phantom that floats beside your profile.'}
+  {id:'emote-angel',category:'Profile emote',name:'Nova Angel',price:420,preview:'emote-angel',rarity:'Mythic',description:'A radiant angel emote with orbiting halo effects.'},
+  {id:'emote-pixel',category:'Profile emote',name:'Pixel Phantom',price:310,preview:'emote-pixel',rarity:'Legendary',description:'A glitching retro phantom that floats beside your profile.'}
 ];
 function normalizeProfileCover(value) {
   return profileCoverOptions.some(option=>option.id===value)?value:'gamer';
@@ -2505,8 +2993,11 @@ function openProfileModal() {
   if (!state.user) return;
   state.user.avatar=state.user.avatar||'';
   Object.assign(state.user,profileCustomizationDefaults(state.user));
+  const modalCard=els.modal.querySelector('.modal-card');
+  modalCard?.classList.remove('sektor-shop-modal','sektor-server-setup-modal','sektor-server-settings-modal','sektor-server-join-modal');
+  modalCard?.classList.add('sektor-profile-modal');
   els.modalTitle.textContent='Your profile';
-  els.modalBody.innerHTML='<img id="profilePreview" class="profile-preview" src="'+esc(state.user.avatar)+'" alt=""><label class="modal-label" for="profileFile">Profile picture</label><input id="profileFile" class="profile-file" type="file" accept="image/*"><label class="modal-label" for="profileTheme">Color theme</label><select id="profileTheme" class="modal-input"><option value="nexus">Nexus Night</option><option value="ocean">Ocean</option><option value="daylight">Daylight</option><option value="ember">Ember</option><option value="forest">Forest</option><option value="lavender">Lavender</option><option value="rose">Rose</option><option value="femboy-furry">Femboy Furry</option><option value="synthwave">Synthwave</option><option value="phen228">Phen-228 Signal Horror</option><option value="paper">Paper</option></select><label class="modal-label" for="messageTextEffect">Message text effect</label><select id="messageTextEffect" class="modal-input"><option value="solid">Single color</option><option value="gradient">Two-color gradient</option><option value="rgb">Smooth RGB cycle</option></select><div class="message-style-colors"><label class="modal-label">Text color A<input id="messageColorA" class="modal-color" type="color"></label><label class="modal-label">Text color B<input id="messageColorB" class="modal-color" type="color"></label></div><label class="modal-label" for="messageFont">Message font</label><select id="messageFont" class="modal-input"><option value="system">System sans</option><option value="rounded">Rounded sans</option><option value="serif">Serif</option><option value="mono">Monospace</option></select><label class="modal-label" for="messageBubbleStyle">Bubble style</label><select id="messageBubbleStyle" class="modal-input"><option value="none">No bubble</option><option value="soft">Soft fill</option><option value="gradient">Gradient fill</option><option value="outline">Outline</option><option value="glow">Glow</option></select><div class="message-style-colors"><label class="modal-label">Bubble fill A<input id="bubbleColorA" class="modal-color" type="color"></label><label class="modal-label">Bubble fill B<input id="bubbleColorB" class="modal-color" type="color"></label><label class="modal-label">Bubble edge<input id="bubbleBorder" class="modal-color" type="color"></label></div><label class="modal-label" for="messageBubbleOpacity">Bubble strength <input id="messageBubbleOpacity" type="range" min="0" max="70" step="1"></label><label class="modal-label" for="messageBubbleShape">Bubble corners</label><select id="messageBubbleShape" class="modal-input"><option value="square">Square</option><option value="rounded">Rounded</option><option value="pill">Pill</option></select><div class="message-style-preview" aria-live="polite"><small>MESSAGE PREVIEW</small><span id="messageStylePreview">Your message, your style.</span></div><div id="modalError" class="error"></div><button id="saveProfile" class="primary-btn" type="button">Save profile</button>';
+  els.modalBody.innerHTML='<header class="profile-modal-hero"><div><span>SEKTOR / PROFILE</span><strong>Shape your identity.</strong><small>Avatar, profile details, workspace theme, and message style.</small></div><b>01</b></header><div class="profile-modal-layout"><aside class="profile-modal-sidebar"><div class="profile-modal-avatar"><img id="profilePreview" class="profile-preview" src="'+esc(state.user.avatar)+'" alt=""><span>AVATAR</span></div><label class="modal-label" for="profileFile">Profile picture</label><input id="profileFile" class="profile-file" type="file" accept="image/*"></aside><section class="profile-modal-editor"><div id="profileCustomAnchor"></div><label class="modal-label" for="profileTheme">Color theme</label><select id="profileTheme" class="modal-input"><option value="nexus">Nexus Night</option><option value="ocean">Ocean</option><option value="daylight">Daylight</option><option value="ember">Ember</option><option value="forest">Forest</option><option value="lavender">Lavender</option><option value="rose">Rose</option><option value="femboy-furry">Femboy Furry</option><option value="synthwave">Synthwave</option><option value="phen228">Phen-228 Signal Horror</option><option value="paper">Paper</option></select><label class="modal-label" for="messageTextEffect">Message text effect</label><select id="messageTextEffect" class="modal-input"><option value="solid">Single color</option><option value="gradient">Two-color gradient</option><option value="rgb">Smooth RGB cycle</option></select><div class="message-style-colors"><label class="modal-label">Text color A<input id="messageColorA" class="modal-color" type="color"></label><label class="modal-label">Text color B<input id="messageColorB" class="modal-color" type="color"></label></div><label class="modal-label" for="messageFont">Message font</label><select id="messageFont" class="modal-input"><option value="system">System sans</option><option value="rounded">Rounded sans</option><option value="serif">Serif</option><option value="mono">Monospace</option></select><label class="modal-label" for="messageBubbleStyle">Bubble style</label><select id="messageBubbleStyle" class="modal-input"><option value="none">No bubble</option><option value="soft">Soft fill</option><option value="gradient">Gradient fill</option><option value="outline">Outline</option><option value="glow">Glow</option></select><div class="message-style-colors"><label class="modal-label">Bubble fill A<input id="bubbleColorA" class="modal-color" type="color"></label><label class="modal-label">Bubble fill B<input id="bubbleColorB" class="modal-color" type="color"></label><label class="modal-label">Bubble edge<input id="bubbleBorder" class="modal-color" type="color"></label></div><label class="modal-label" for="messageBubbleOpacity">Bubble strength <input id="messageBubbleOpacity" type="range" min="0" max="70" step="1"></label><label class="modal-label" for="messageBubbleShape">Bubble corners</label><select id="messageBubbleShape" class="modal-input"><option value="square">Square</option><option value="rounded">Rounded</option><option value="pill">Pill</option></select><div class="message-style-preview" aria-live="polite"><small>MESSAGE PREVIEW</small><span id="messageStylePreview">Your message, your style.</span></div><div id="modalError" class="error"></div><button id="saveProfile" class="primary-btn" type="button">Save profile</button></section></div>';
   const customLabel=document.createElement('div');
   customLabel.className='modal-label';
   customLabel.textContent='Profile details';
@@ -2751,7 +3242,8 @@ function openProfileModal() {
     control.addEventListener('change',updateBioEditor);
   });
   const profileFileInput=document.getElementById('profileFile');
-  profileFileInput.insertAdjacentElement('afterend',customLabel);
+  const profileCustomAnchor=document.getElementById('profileCustomAnchor');
+  profileCustomAnchor.append(customLabel);
   customLabel.after(customGrid,wishlistLabel,wishlistGrid,privacyLabel,bannerLabel,bannerInput,bannerPositionLabel,bannerPosition,colorGrid,coverLabel,coverChoices,profileCard);
   bannerInput.onchange=event=>{
     const file=event.target.files[0];
@@ -2771,10 +3263,12 @@ function openProfileModal() {
   const logoutButton = document.createElement('button');
   logoutButton.id = 'logoutFromProfile';
   logoutButton.type = 'button';
-  logoutButton.className = 'modal-danger';
+  logoutButton.className = 'modal-danger profile-modal-logout';
   logoutButton.textContent = 'Log out';
   logoutButton.addEventListener('click', logoutSektorAccount);
-  els.modalBody.appendChild(logoutButton);
+  const profileHero=els.modalBody.querySelector('.profile-modal-hero');
+  if(profileHero)profileHero.append(logoutButton);
+  else els.modalBody.prepend(logoutButton);
   const preview=document.getElementById('profilePreview');
   const themeSelect=document.getElementById('profileTheme');
   const themePicker=document.createElement('div');
@@ -3891,32 +4385,41 @@ function renderRankChoicePanel(channel) {
     emoji.textContent=rank.boostEmoji;
     panel.append(emoji);
   }
-  const boost=state.server.boost||{};
-  const already=!!(state.server.ranks?.[state.user.key]?.name&&String(state.server.ranks[state.user.key].name).toLowerCase()===String(boost.rankName||'Booster').toLowerCase());
-  const boostApplies=boost.enabled&&!isServerOwner()&&!isGlobalOwner()&&( !boost.channelId||String(boost.channelId)==String(channel.id||''));
-  if(boostApplies){
-    const card=document.createElement('div');
-    card.className='server-boost-offer';
-    card.innerHTML='<div><strong>'+esc(boost.title||'Server Boost')+'</strong><small>'+esc(boost.description||'Unlock this server rank and supporter perks.')+'</small></div>';
-    if(boost.emoji)card.insertAdjacentHTML('beforeend','<span class="server-boost-offer-emoji">'+esc(boost.emoji)+'</span>');
-    const actions=document.createElement('div');
-    actions.className='server-boost-actions';
-    const creditButton=document.createElement('button');
-    creditButton.type='button';
-    creditButton.className='server-boost-button';
-    creditButton.textContent=already?'Already boosted':'Boost · 100 ◆';
-    creditButton.disabled=already;
-    creditButton.onclick=async()=>{creditButton.disabled=true;try{await purchaseServerBoost('credits');}catch(error){creditButton.disabled=false;description.textContent=error.message||'Could not purchase Server Boost.';}};
-    const sekoriumButton=document.createElement('button');
-    sekoriumButton.type='button';
-    sekoriumButton.className='server-boost-button secondary';
-    sekoriumButton.textContent=already?'Boosted':'Boost · 10,000 Sektorium';
-    sekoriumButton.disabled=already;
-    sekoriumButton.onclick=async()=>{sektoriumButton.disabled=true;try{await purchaseServerBoost('sektorium');}catch(error){sektoriumButton.disabled=false;description.textContent=error.message||'Could not purchase Server Boost.';}};
-    actions.append(creditButton,sektoriumButton);
-    card.append(actions);
-    panel.append(card);
+}
+function renderServerBoostPanel() {
+  const panel=els.serverBoostPanel;
+  if(!panel)return;
+  panel.replaceChildren();
+  const boost=state.server?.boost||{};
+  if(!state.server||!state.user||!boost.enabled||isServerOwner()||isGlobalOwner()){
+    panel.hidden=true;
+    return;
   }
+  panel.hidden=false;
+  const card=document.createElement('div');
+  card.className='server-boost-offer';
+  card.innerHTML='<div><strong>'+esc(boost.title||'Server Boost')+'</strong><small>'+esc(boost.description||'Unlock this server rank and supporter perks.')+'</small></div>';
+  if(boost.emoji)card.insertAdjacentHTML('beforeend','<span class="server-boost-offer-emoji">'+esc(boost.emoji)+'</span>');
+  const status=document.createElement('small');
+  status.className='server-boost-status';
+  const actions=document.createElement('div');
+  actions.className='server-boost-actions';
+  const already=!!(state.server.ranks?.[state.user.key]?.name&&String(state.server.ranks[state.user.key].name).toLowerCase()===String(boost.rankName||'Booster').toLowerCase());
+  const creditButton=document.createElement('button');
+  creditButton.type='button';
+  creditButton.className='server-boost-button';
+  creditButton.textContent=already?'Already boosted':'Boost · 100 ◆';
+  creditButton.disabled=already;
+  creditButton.onclick=async()=>{creditButton.disabled=true;try{await purchaseServerBoost('credits');status.textContent='Server Boost unlocked.';}catch(error){creditButton.disabled=false;status.textContent=error.message||'Could not purchase Server Boost.';}};
+  const sekoriumButton=document.createElement('button');
+  sekoriumButton.type='button';
+  sekoriumButton.className='server-boost-button secondary';
+  sekoriumButton.textContent=already?'Boosted':'Boost · 10,000 Sektorium';
+  sekoriumButton.disabled=already;
+  sekoriumButton.onclick=async()=>{sektoriumButton.disabled=true;try{await purchaseServerBoost('sektorium');status.textContent='Server Boost unlocked.';}catch(error){sektoriumButton.disabled=false;status.textContent=error.message||'Could not purchase Server Boost.';}};
+  actions.append(creditButton,sektoriumButton);
+  card.append(actions,status);
+  panel.append(card);
 }
 async function copyTextToClipboard(text) {
   if(navigator.clipboard?.writeText&&window.isSecureContext){
@@ -3951,9 +4454,23 @@ function renderServer() {
   if (state.dmFriend) closePrivateDm();
   if (!state.server) {els.createPollButton.hidden=true;renderServerPoll();renderRankChoicePanel(null);return clearServer();}
   els.appView.classList.remove('no-server');
+  renderServerBoostPanel();
   renderServerPoll();
   els.serverName.textContent = state.server.name;
-  els.serverCode.textContent = 'Invite code: ' + state.server.code;
+  if(els.serverHeaderIcon){
+    els.serverHeaderIcon.replaceChildren();
+    if(state.server.icon){
+      const icon=document.createElement('img');
+      icon.src=state.server.icon;
+      icon.alt='';
+      icon.onerror=()=>{els.serverHeaderIcon.textContent=(state.server.name||'S').slice(0,2).toUpperCase();};
+      els.serverHeaderIcon.append(icon);
+    }else{
+      els.serverHeaderIcon.textContent=(state.server.name||'S').slice(0,2).toUpperCase();
+    }
+  }
+  const purposeLabel=String(state.server.purpose||'community').replace(/(^|-)([a-z])/g,(match,prefix,letter)=>prefix==='-'?' '+letter.toUpperCase():letter.toUpperCase());
+  els.serverCode.textContent = purposeLabel;
   els.copyServerInvite.hidden=!!state.server.localOnly;
   els.copyInviteStatus.textContent='';
   const allChannels = channels();
@@ -6446,17 +6963,28 @@ function openRankModal() { if (!state.server || (state.server.ownerKey !== state
     '<label class="modal-label" for="rankName">Rank name</label><input id="rankName" class="modal-input" maxlength="20" placeholder="Moderator, VIP, Member"><label class="modal-label" for="rankColor">Rank color</label><input id="rankColor" class="modal-color" type="color" value="#9aa5b4"><label class="rank-check"><input id="rankManage" type="checkbox"> Can manage channels and members</label><label class="rank-check"><input id="rankAnnounce" type="checkbox"> Can publish announcements</label><button id="clearRank" class="modal-secondary"' + (members.length ? '' : ' disabled') + '>Remove rank</button><div id="modalError" class="error"></div><button id="saveRank" class="primary-btn"' + (members.length ? '' : ' disabled') + '>Save custom rank</button>';
   els.modal.hidden = false; const memberSelect = document.getElementById('rankMember'); const rankNameInput = document.getElementById('rankName'); const rankColorInput = document.getElementById('rankColor'); const rankManageInput = document.getElementById('rankManage'); const rankAnnounceInput = document.getElementById('rankAnnounce'); const fillRank = () => { const existing = state.server.ranks && state.server.ranks[memberSelect.value]; const rank = typeof existing === 'object' ? existing : null; rankNameInput.value = rank ? rank.name : (typeof existing === 'string' ? existing : ''); rankColorInput.value = rank && rank.color || '#9aa5b4'; rankManageInput.checked = !!(rank && rank.permissions && rank.permissions.manage); rankAnnounceInput.checked = !!(rank && rank.permissions && rank.permissions.announce); }; const applyPreset = (preset) => { rankNameInput.value = preset.name; rankColorInput.value = preset.color; rankManageInput.checked = !!preset.permissions.manage; rankAnnounceInput.checked = !!preset.permissions.announce; }; Array.from(document.querySelectorAll('[data-rank-preset]')).forEach(button => { const presetName = button.getAttribute('data-rank-preset'); const preset = presetRanks.find(item => item.name === presetName); if (preset) button.onclick = () => applyPreset(preset); }); memberSelect.onchange = fillRank; fillRank(); document.getElementById('saveRank').onclick = async () => { const memberKey = memberSelect.value; const rankName = rankNameInput.value.trim(); const rank = {name:rankName.slice(0,20),color:rankColorInput.value,permissions:{manage:rankManageInput.checked,announce:rankAnnounceInput.checked}}; if (!memberKey || !rankName) { document.getElementById('modalError').textContent = 'Choose a member and enter a rank name.'; return; } try { state.server.ranks = state.server.ranks || {}; state.server.ranks[memberKey] = rank; if (state.server.localOnly) { saveLocalServers(localServers().map(server => server.code === state.server.code ? state.server : server)); } else { await db.ref('serverMeta/' + state.server.code + '/ranks/' + memberKey).set(rank); } renderMembers(state.serverMembers); els.modal.hidden = true; } catch (error) { document.getElementById('modalError').textContent = 'Could not save this rank.'; } }; document.getElementById('clearRank').onclick = async () => { const memberKey = memberSelect.value; if (!memberKey) { document.getElementById('modalError').textContent = 'Choose a member to remove.'; return; } try { if (!state.server.ranks) state.server.ranks = {}; delete state.server.ranks[memberKey]; if (state.server.localOnly) { saveLocalServers(localServers().map(server => server.code === state.server.code ? state.server : server)); } else { await db.ref('serverMeta/' + state.server.code + '/ranks/' + memberKey).remove(); } renderMembers(state.serverMembers); els.modal.hidden = true; } catch (error) { document.getElementById('modalError').textContent = 'Could not remove this rank.'; } }; }
 async function leaveCurrentServer(server) {
-  if (!server || server.ownerKey === state.user.key) return;
+  if (!server) return;
   try {
-    if (!server.localOnly) await db.ref('serverMeta/'+server.code+'/members/'+state.user.key).remove();
+    if (!server.localOnly && server.ownerKey!==state.user.key&&server.ownerAccountKey!==state.user.key) {
+      try{
+        await db.ref('serverMeta/'+server.code+'/members/'+state.user.key).remove();
+      }catch(error){
+        console.warn('[Sektor] Remote member cleanup was denied; leaving locally.',error);
+      }
+    }
     if (!server.localOnly && state.presenceRef && state.server?.code === server.code) {
-      try { await state.presenceRef.onDisconnect().cancel(); } catch (error) {}
-      await state.presenceRef.remove();
+      try {
+        await state.presenceRef.onDisconnect().cancel();
+        await state.presenceRef.remove();
+      }catch(error){
+        console.warn('[Sektor] Remote presence cleanup was denied; leaving locally.',error);
+      }
     }
     await clearSubscriptions();
     const joined = JSON.parse(localStorage.getItem('vusServersJoined') || '[]')
       .filter(code => String(code).toUpperCase() !== String(server.code).toUpperCase());
     localStorage.setItem('vusServersJoined', JSON.stringify(joined));
+    markServerLeft(server.code);
     state.servers = state.servers.filter(item => item.code !== server.code);
     state.server = null;
     applyProfileTheme();
@@ -6489,14 +7017,13 @@ function openServerSettings() {
   if (!state.server) return;
   const server = state.server;
   if (!hasServerPermission('manageServer')) {
-    els.modalTitle.textContent = 'Leave server';
-    els.modalBody.innerHTML = '<p class="modal-copy">Leave <strong>' + esc(server.name) + '</strong>? You can rejoin later with an invite code.</p><div class="modal-actions"><button id="cancelLeaveServer" class="modal-secondary" type="button">Cancel</button><button id="confirmLeaveServer" class="modal-danger" type="button">Leave server</button></div>';
-    document.getElementById('cancelLeaveServer').onclick = () => { els.modal.hidden = true; };
-    document.getElementById('confirmLeaveServer').onclick = () => leaveCurrentServer(server);
-    els.modal.hidden = false;
+    openLeaveServerConfirm(server);
     return;
   }
   els.modalTitle.textContent = 'Customize server';
+  const modalCard=els.modal.querySelector('.modal-card');
+  modalCard?.classList.remove('sektor-shop-modal','sektor-profile-modal','sektor-server-setup-modal','sektor-server-join-modal');
+  modalCard?.classList.add('sektor-server-settings-modal');
   els.modalBody.innerHTML = '<div class="server-settings-tabs" role="tablist"><button type="button" class="active" data-server-tab="overview">Overview</button><button type="button" data-server-tab="appearance">Appearance</button><button type="button" data-server-tab="community">Community</button><button type="button" data-server-tab="safety">Safety</button></div><div class="server-settings-preview"><div id="serverSettingsPreviewBanner" class="server-settings-preview-banner"></div><div class="server-settings-preview-body"><span id="serverSettingsPreviewIcon"></span><div><strong id="serverSettingsPreviewName"></strong><small id="serverSettingsPreviewDescription"></small></div></div></div><div class="server-settings-pages"><section data-server-page="overview"><label class="modal-label" for="settingsServerName">Server name</label><input id="settingsServerName" class="modal-input" maxlength="32"><label class="modal-label" for="settingsDescription">Description</label><textarea id="settingsDescription" class="modal-input server-settings-description" maxlength="160" rows="3" placeholder="What is this server about?"></textarea><label class="modal-label" for="settingsWelcome">Welcome message</label><textarea id="settingsWelcome" class="modal-input server-settings-description" maxlength="240" rows="3" placeholder="Shown to members when they join"></textarea></section><section data-server-page="appearance" hidden><label class="modal-label" for="settingsAccent">Accent color</label><input id="settingsAccent" class="modal-color" type="color"><label class="modal-label" for="settingsIcon">Server icon</label><input id="settingsIcon" class="profile-file" type="file" accept="image/*"><label class="modal-label" for="settingsBanner">Server banner</label><input id="settingsBanner" class="profile-file" type="file" accept="image/*"><label class="modal-label" for="settingsBannerPosition">Banner position</label><select id="settingsBannerPosition" class="modal-input"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></section><section data-server-page="community" hidden><label class="server-settings-toggle"><span><strong>Public discovery</strong><small>Allow this server to appear in discovery</small></span><input id="settingsVisibility" type="checkbox"></label><label class="server-settings-toggle"><span><strong>Join approval</strong><small>Review members before they can enter</small></span><input id="settingsJoinApproval" type="checkbox"></label><label class="server-settings-toggle"><span><strong>All-message notifications</strong><small>Notify members for regular server messages</small></span><input id="settingsNotifications" type="checkbox"></label><label class="modal-label" for="settingsSlowmode">Channel slowmode</label><select id="settingsSlowmode" class="modal-input"><option value="0">Off</option><option value="5">5 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option></select></section><section data-server-page="safety" hidden><label class="server-settings-toggle"><span><strong>Age-restricted community</strong><small>Mark the server as mature or 18+</small></span><input id="settingsNsfw" type="checkbox"></label><label class="server-settings-toggle"><span><strong>Invite-only joins</strong><small>Require an invite code for every join</small></span><input id="settingsInviteOnly" type="checkbox"></label><div class="server-settings-stat-grid"><div><strong id="serverSettingsMemberCount">0</strong><small>Members</small></div><div><strong id="serverSettingsChannelCount">0</strong><small>Channels</small></div><div><strong id="serverSettingsRoleCount">0</strong><small>Ranks</small></div></div></section></div><div id="modalError" class="error"></div><div class="server-settings-actions"><button id="saveServerSettings" class="primary-btn">Save changes</button><button id="deleteServer" class="modal-danger" type="button">Delete server</button></div>';
   els.modalBody.innerHTML = '<div class="server-settings-tabs" role="tablist"><button type="button" class="active" data-server-tab="overview">Overview</button><button type="button" data-server-tab="appearance">Appearance</button><button type="button" data-server-tab="community">Community</button><button type="button" data-server-tab="safety">Safety</button></div><div class="server-settings-preview"><div id="serverSettingsPreviewBanner" class="server-settings-preview-banner"></div><div class="server-settings-preview-body"><span id="serverSettingsPreviewIcon"></span><div><strong id="serverSettingsPreviewName"></strong><small id="serverSettingsPreviewDescription"></small></div></div></div><div class="server-settings-pages"><section data-server-page="overview"><label class="modal-label" for="settingsServerName">Server name</label><input id="settingsServerName" class="modal-input" maxlength="32"><label class="modal-label" for="settingsDescription">Description</label><textarea id="settingsDescription" class="modal-input server-settings-description" maxlength="160" rows="3" placeholder="What is this server about?"></textarea><label class="modal-label" for="settingsWelcome">Welcome message</label><textarea id="settingsWelcome" class="modal-input server-settings-description" maxlength="240" rows="3" placeholder="Shown to members when they join"></textarea></section><section data-server-page="appearance" hidden><label class="modal-label" for="settingsAccent">Accent color</label><input id="settingsAccent" class="modal-color" type="color"><label class="modal-label" for="settingsIcon">Server icon</label><input id="settingsIcon" class="profile-file" type="file" accept="image/*"><label class="modal-label" for="settingsBanner">Server banner</label><input id="settingsBanner" class="profile-file" type="file" accept="image/*"><label class="modal-label" for="settingsBannerPosition">Banner position</label><select id="settingsBannerPosition" class="modal-input"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></section><section data-server-page="community" hidden><label class="server-settings-toggle"><span><strong>Public discovery</strong><small>Allow this server to appear in discovery</small></span><input id="settingsVisibility" type="checkbox"></label><label class="server-settings-toggle"><span><strong>Join approval</strong><small>Review members before they can enter</small></span><input id="settingsJoinApproval" type="checkbox"></label><label class="server-settings-toggle"><span><strong>All-message notifications</strong><small>Notify members for regular server messages</small></span><input id="settingsNotifications" type="checkbox"></label><label class="modal-label" for="settingsSlowmode">Channel slowmode</label><select id="settingsSlowmode" class="modal-input"><option value="0">Off</option><option value="5">5 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option></select></section><section data-server-page="safety" hidden><label class="server-settings-toggle"><span><strong>Age-restricted community</strong><small>Mark the server as mature or 18+</small></span><input id="settingsNsfw" type="checkbox"></label><label class="server-settings-toggle"><span><strong>Invite-only joins</strong><small>Require an invite code for every join</small></span><input id="settingsInviteOnly" type="checkbox"></label><div class="server-settings-stat-grid"><div><strong id="serverSettingsMemberCount">0</strong><small>Members</small></div><div><strong id="serverSettingsChannelCount">0</strong><small>Channels</small></div><div><strong id="serverSettingsRoleCount">0</strong><small>Ranks</small></div></div></section></div><div id="modalError" class="error"></div><div class="server-settings-actions"><button id="saveServerSettings" class="primary-btn">Save changes</button><button id="deleteServer" class="modal-danger" type="button">Delete server</button></div>';
   els.modalBody.innerHTML = '<div class="server-settings-tabs" role="tablist"><button type="button" class="active" data-server-tab="overview">Overview</button><button type="button" data-server-tab="appearance">Appearance</button><button type="button" data-server-tab="community">Community</button><button type="button" data-server-tab="safety">Safety</button></div><div class="server-settings-preview"><div id="serverSettingsPreviewBanner" class="server-settings-preview-banner"></div><div class="server-settings-preview-body"><span id="serverSettingsPreviewIcon"></span><div><strong id="serverSettingsPreviewName"></strong><small id="serverSettingsPreviewDescription"></small></div></div></div><div class="server-settings-pages"><section data-server-page="overview"><label class="modal-label" for="settingsServerName">Server name</label><input id="settingsServerName" class="modal-input" maxlength="32"><label class="modal-label" for="settingsDescription">Description</label><textarea id="settingsDescription" class="modal-input server-settings-description" maxlength="160" rows="3" placeholder="What is this server about?"></textarea><label class="modal-label" for="settingsWelcome">Welcome message</label><textarea id="settingsWelcome" class="modal-input server-settings-description" maxlength="240" rows="3" placeholder="Shown to members when they join"></textarea></section><section data-server-page="appearance" hidden><label class="modal-label" for="settingsAccent">Accent color</label><input id="settingsAccent" class="modal-color" type="color"><label class="modal-label" for="settingsIcon">Server icon</label><input id="settingsIcon" class="profile-file" type="file" accept="image/*"><label class="modal-label" for="settingsBanner">Server banner</label><input id="settingsBanner" class="profile-file" type="file" accept="image/*"><label class="modal-label" for="settingsBannerPosition">Banner position</label><select id="settingsBannerPosition" class="modal-input"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></section><section data-server-page="community" hidden><label class="server-settings-toggle"><span><strong>Public discovery</strong><small>Allow this server to appear in discovery</small></span><input id="settingsVisibility" type="checkbox"></label><label class="server-settings-toggle"><span><strong>Join approval</strong><small>Review members before they can enter</small></span><input id="settingsJoinApproval" type="checkbox"></label><label class="server-settings-toggle"><span><strong>All-message notifications</strong><small>Notify members for regular server messages</small></span><input id="settingsNotifications" type="checkbox"></label><label class="modal-label" for="settingsSlowmode">Channel slowmode</label><select id="settingsSlowmode" class="modal-input"><option value="0">Off</option><option value="5">5 seconds</option><option value="15">15 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option></select></section><section data-server-page="safety" hidden><label class="server-settings-toggle"><span><strong>Age-restricted community</strong><small>Mark the server as mature or 18+</small></span><input id="settingsNsfw" type="checkbox"></label><label class="server-settings-toggle"><span><strong>Invite-only joins</strong><small>Require an invite code for every join</small></span><input id="settingsInviteOnly" type="checkbox"></label><div class="server-settings-stat-grid"><div><strong id="serverSettingsMemberCount">0</strong><small>Members</small></div><div><strong id="serverSettingsChannelCount">0</strong><small>Channels</small></div><div><strong id="serverSettingsRoleCount">0</strong><small>Ranks</small></div></div></section></div><div id="modalError" class="error"></div><div class="server-settings-actions"><button id="saveServerSettings" class="primary-btn">Save changes</button><button id="deleteServer" class="modal-danger" type="button">Delete server</button></div>';
@@ -6507,6 +7034,13 @@ function openServerSettings() {
   boostTab.textContent='Server Boost';
   const safetyTab=els.modalBody.querySelector('[data-server-tab="safety"]');
   safetyTab?.before(boostTab);
+  const leaveServerButton=document.createElement('button');
+  leaveServerButton.id='leaveServerFromSettings';
+  leaveServerButton.type='button';
+  leaveServerButton.className='modal-secondary';
+  leaveServerButton.textContent='Leave server';
+  leaveServerButton.onclick=()=>openLeaveServerConfirm(server);
+  document.getElementById('deleteServer').before(leaveServerButton);
   const boostPage=document.createElement('section');
   boostPage.dataset.serverPage='boost';
   boostPage.hidden=true;
@@ -6553,6 +7087,15 @@ function openServerSettings() {
   if(/^data:image\//i.test(boost.emoji||'')){
     boostEmojiPreview.src=boost.emoji;
     boostEmojiPreview.hidden=false;
+  }
+
+  function openLeaveServerConfirm(server) {
+    if(!server)return;
+    els.modalTitle.textContent='Leave server';
+    els.modalBody.innerHTML='<div class="leave-server-confirm"><span>SEKTOR / EXIT</span><strong>Leave '+esc(server.name||'this server')+'?</strong><small>You can rejoin later from Explore or with an invite code.</small><div class="modal-actions"><button id="cancelLeaveServer" class="modal-secondary" type="button">Stay here</button><button id="confirmLeaveServer" class="modal-danger" type="button">Leave server</button></div></div>';
+    document.getElementById('cancelLeaveServer').onclick=()=>{els.modal.hidden=true;};
+    document.getElementById('confirmLeaveServer').onclick=()=>leaveCurrentServer(server);
+    els.modal.hidden=false;
   }
   boostEmojiFile.onchange=async event=>{
     const file=event.target.files?.[0];
@@ -6686,6 +7229,9 @@ function openServerSettings() {
         channelId:boostChannelInput.value
       }
     };
+    const saveButton=document.getElementById('saveServerSettings');
+    saveButton.disabled=true;
+    document.getElementById('modalError').textContent='Saving server settings…';
     try {
       const rankedTargets=channels().filter(channel=>channel.type==='ranked');
       rankedTargets.forEach(channel=>{
@@ -6703,13 +7249,22 @@ function openServerSettings() {
         const index = state.servers.findIndex(item => item.code === server.code);
         if (index >= 0) Object.assign(state.servers[index], updates);
       } else {
-        await db.ref('serverMeta/' + server.code).update(updates);
-        const channelUpdates={};
-        rankedTargets.forEach(channel=>{
-          if(updates.boost.enabled&&( !updates.boost.channelId||updates.boost.channelId===channel.id)) channelUpdates[channel.id+'/requiredRankName']=updates.boost.rankName;
-          else if(!updates.boost.enabled) channelUpdates[channel.id+'/requiredRankName']=null;
-        });
-        if(Object.keys(channelUpdates).length) await db.ref('serverMeta/'+server.code+'/channels').update(channelUpdates);
+        try{
+          await db.ref('serverMeta/' + server.code).update(updates);
+          const channelUpdates={};
+          rankedTargets.forEach(channel=>{
+            if(updates.boost.enabled&&( !updates.boost.channelId||updates.boost.channelId===channel.id)) channelUpdates[channel.id+'/requiredRankName']=updates.boost.rankName;
+            else if(!updates.boost.enabled) channelUpdates[channel.id+'/requiredRankName']=null;
+          });
+          if(Object.keys(channelUpdates).length) await db.ref('serverMeta/'+server.code+'/channels').update(channelUpdates);
+        }catch(remoteError){
+          server.localOnly=true;
+          Object.assign(server,updates);
+          saveLocalServers([...localServers().filter(item=>item.code!==server.code),server]);
+          const index=state.servers.findIndex(item=>item.code===server.code);
+          if(index>=0)Object.assign(state.servers[index],updates,{localOnly:true});
+          console.warn('[Sektor] Remote settings save failed; saved this server locally.',remoteError);
+        }
       }
       Object.assign(server, updates);
       renderServerRail();
@@ -6717,6 +7272,7 @@ function openServerSettings() {
       els.modal.hidden = true;
     } catch (error) {
       document.getElementById('modalError').textContent = 'Could not save server settings.';
+      saveButton.disabled=false;
     }
   };
   document.getElementById('deleteServer').onclick = () => openDeleteServerConfirmation(server);
@@ -6795,6 +7351,8 @@ function clearServer() {
   els.copyServerInvite.hidden=true;
   els.copyInviteStatus.textContent='';
   els.serverSettings.hidden=true;
+  if(els.serverBoostPanel)els.serverBoostPanel.hidden=true;
+  if(els.serverBoostPanel)els.serverBoostPanel.hidden=true;
   els.editModeBtn.hidden=true;
   els.textChannelsLabel.hidden=true;
   els.textChannels.hidden=true;
@@ -7034,9 +7592,9 @@ document.addEventListener('click',event=>{
   }
 });
 if(els.exploreBtn) els.exploreBtn.onclick=openExploreServers;
-els.modalClose.onclick = () => { els.modal.hidden = true; els.modal.querySelector('.modal-card')?.classList.remove('sektor-shop-modal','explore-server-modal'); applyProfileTheme(); };
+els.modalClose.onclick = () => { els.modal.hidden = true; els.modal.querySelector('.modal-card')?.classList.remove('sektor-shop-modal','sektor-profile-modal','sektor-server-setup-modal','sektor-server-settings-modal','sektor-server-join-modal','explore-server-modal'); applyProfileTheme(); };
 els.addFriend.onclick = openFriendModal;
-new MutationObserver(()=>{ if(els.modal.hidden) els.modal.querySelector('.modal-card')?.classList.remove('sektor-shop-modal','explore-server-modal'); }).observe(els.modal,{attributes:true,attributeFilter:['hidden']});
+new MutationObserver(()=>{ if(els.modal.hidden) els.modal.querySelector('.modal-card')?.classList.remove('sektor-shop-modal','sektor-profile-modal','sektor-server-setup-modal','sektor-server-settings-modal','sektor-server-join-modal','explore-server-modal'); }).observe(els.modal,{attributes:true,attributeFilter:['hidden']});
 new MutationObserver(() => {
   const channelType = document.getElementById('newChannelType');
   if (channelType && !document.getElementById('newChannelAudio')) {
