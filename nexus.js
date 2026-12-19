@@ -43,7 +43,18 @@
 
   const defaults = () => ({
     users: [],
-    listings: [{id:'sample-1',name:'Neon alley poster',type:'art',price:120,owner:'Market'}],
+    listings: [
+      {id:'shop-neon-poster',name:'Neon Alley Poster',type:'art',price:120,owner:'Market',itemData:{name:'Neon Alley Poster',type:'art',description:'A vibrant cyberpunk print for your Nexus collection.'}},
+      {id:'shop-signal-badge',name:'Signal Corps Badge',type:'collectible',price:240,owner:'Market',itemData:{name:'Signal Corps Badge',type:'collectible',description:'An official-issued badge from the Nexus signal corps.'}},
+      {id:'shop-vortex-token',name:'Vortex Challenge Token',type:'collectible',price:350,owner:'Market',itemData:{name:'Vortex Challenge Token',type:'collectible',description:'A team token earned for surviving the Vortex frontline.'}},
+      {id:'shop-field-jacket',name:'Frontline Field Jacket',type:'wearable',price:480,owner:'Market',itemData:{name:'Frontline Field Jacket',type:'wearable',description:'A lightweight jacket with Vortex field markings.'}},
+      {id:'shop-night-visor',name:'Nightfall Visor',type:'wearable',price:620,owner:'Market',itemData:{name:'Nightfall Visor',type:'wearable',description:'A limited night-operation visor for your profile collection.'}},
+      {id:'shop-dropzone-pack',name:'Dropzone Supply Pack',type:'supply',price:800,owner:'Market',itemData:{name:'Dropzone Supply Pack',type:'supply',description:'A premium supply bundle for frontline deployments.'}},
+      {id:'shop-synth-loop',name:'Afterhours Synth Loop',type:'sound',price:950,owner:'Market',itemData:{name:'Afterhours Synth Loop',type:'sound',description:'An original atmospheric synth loop for Sektor hangouts.'}},
+      {id:'shop-holo-emote',name:'Hologram Emote',type:'collectible',price:1250,owner:'Market',itemData:{name:'Hologram Emote',type:'collectible',description:'A rare holographic emote for Nexus social rooms.'}},
+      {id:'shop-commander-plate',name:'Commander Nameplate',type:'profile',price:1800,owner:'Market',itemData:{name:'Commander Nameplate',type:'profile',description:'A gold-edged nameplate for high-level operators.'}},
+      {id:'shop-experimental-core',name:'Experimental Core',type:'rare',price:2500,owner:'Market',itemData:{name:'Experimental Core',type:'rare',description:'A mysterious prototype core from the Nexus research division.'}}
+    ],
     mallBusinesses: [],
     mallProducts: [],
     auctions: [],
@@ -323,9 +334,12 @@
       const {stockShares,stockCostBasis,...account}=user;
       return account;
     });
+    const savedListings=records(value && value.listings, base.listings, 100);
+    const listingIds=new Set(savedListings.map(item=>String(item.id||'')));
+    const listings=[...base.listings.filter(item=>!listingIds.has(String(item.id||''))),...savedListings].slice(-100);
     return {
       users,
-      listings: records(value && value.listings, base.listings, 100),
+      listings,
       mallBusinesses: records(value && value.mallBusinesses, base.mallBusinesses, 2000).map(business=>{
         const owner=users.find(user=>String(user.username||'').trim().toLowerCase()===String(business.owner||'').trim().toLowerCase());
         return owner?{...business,owner:owner.username}:business;
@@ -472,7 +486,11 @@
   }
 
   async function saveUserSession(user) {
-    const session={username:user.username};
+    const session={
+      username:user.username,
+      balance:Number(user.balance||0),
+      inventory:Array.isArray(user.inventory)?copyWorld(user.inventory):[]
+    };
     if (firebaseMode||lanMode) {
       const index=world.users.findIndex(entry=>entry&&
         String(entry.username).toLowerCase()===String(user.username).toLowerCase());
@@ -923,6 +941,15 @@
       else if (firebaseMode) await persistFirebaseWorld(world);
       else await writeLocalWorld(world);
       lastSavedWorld = copyWorld(world);
+      const savedSession=currentSession();
+      const savedUser=savedSession&&world.users.find(entry=>String(entry.username||'').toLowerCase()===String(savedSession.username||'').toLowerCase());
+      if(savedSession&&savedUser){
+        localStorage.setItem(sessionKey,JSON.stringify({
+          ...savedSession,
+          balance:Number(savedUser.balance||0),
+          inventory:Array.isArray(savedUser.inventory)?copyWorld(savedUser.inventory):[]
+        }));
+      }
       setStatus(successMessage);
       render();
     } catch (error) {
@@ -1118,13 +1145,13 @@
         ?'<form class="nexus-form nexus-mall-product-form" data-form="mall-product" data-business-id="'+escapeHtml(business.id)+'"><select name="itemId" required '+(user.inventory&&user.inventory.length?'':'disabled')+'>'+inventoryFor(user).filter(item=>Number(item.quantity||0)>0).map(item=>'<option value="'+escapeHtml(item.id)+'" data-quantity="'+Number(item.quantity||0)+'">'+escapeHtml(item.name)+' · '+Number(item.quantity)+' available</option>').join('')+'</select><input name="quantity" type="number" min="1" max="9999" value="1" placeholder="Quantity to stock" required><input name="price" type="number" min="1" max="999999" placeholder="Price per item" required><button class="nexus-button" '+(products.length>=type.productLimit||!user.inventory.length?'disabled':'')+'>List in this business · '+products.length+'/'+type.productLimit+'</button></form>'
         :'';
       const accent=/^#[0-9a-f]{6}$/i.test(business.accent||'')?business.accent:'#65e6ad';
-      return '<button class="nexus-mall-directory-entry" type="button" data-action="enter-mall-business" data-id="'+escapeHtml(business.id)+'" style="--mall-index:'+index+';--mall-accent:'+accent+'"><span class="nexus-mall-sign-type">'+escapeHtml(type.label.toUpperCase())+'</span><strong>'+escapeHtml(business.name)+'</strong><small>Owned by '+escapeHtml(business.owner)+' · '+products.length+' products</small><span class="nexus-mall-enter">Enter business <b>→</b></span></button>';
+      return '<button class="nexus-mall-directory-entry" type="button" data-action="enter-mall-business" data-id="'+escapeHtml(business.id)+'" data-mall-name="'+escapeHtml(business.name)+'" data-mall-type="'+escapeHtml(type.label)+'" data-mall-owner="'+escapeHtml(business.owner)+'" data-mall-products="'+products.length+'" style="--mall-index:'+index+';--mall-accent:'+accent+'"><span class="nexus-mall-sign-type">'+escapeHtml(type.label.toUpperCase())+'</span><strong>'+escapeHtml(business.name)+'</strong><small>Owned by '+escapeHtml(business.owner)+' · '+products.length+' products</small><span class="nexus-mall-enter">Enter business <b>→</b></span></button>';
     }).join('')||'<p class="nexus-mall-empty">The mall is open, but no businesses have opened yet.</p>';
     const businessCustomizer=user?'<div class="nexus-mall-customizer"><input type="text" maxlength="32" placeholder="Business name (optional)" data-mall-business-name><label>Brand color <input type="color" value="#65e6ad" data-mall-business-accent></label></div>':'';
     const purchaseButtons=user?Object.entries(mallBusinessTypes).map(([type,config])=>'<button class="nexus-button secondary" type="button" data-action="buy-business" data-business-type="'+type+'">Open a '+config.label+' · '+config.price.toLocaleString()+'</button>').join(''):'<p class="nexus-wheel-help">Sign in to open a business or buy from local owners.</p>';
     const betControls=user?'<label class="nexus-casino-bet">Wager <input type="number" min="10" max="5000" step="10" value="50" data-mall-bet></label>':'<p class="nexus-wheel-help">Sign in to play.</p>';
     const secretRedeem=user?'<form class="nexus-form nexus-mall-secret" data-form="mall-secret"><input name="secretCode" maxlength="24" autocomplete="off" placeholder="Mall secret code"><button class="nexus-button secondary">Redeem</button></form>':'';
-    return '<section class="nexus-mall-heading"><div><span>SEKTOR · SHARED MARKETPLACE</span><h2>The Mall</h2><p>Open a storefront, browse local goods, or play at a casino.</p></div><div class="nexus-mall-open-actions">'+businessCustomizer+purchaseButtons+ownedBusinessShortcuts+'</div></section>'+betControls+secretRedeem+'<section class="nexus-mall-map" aria-label="Mall directory map"><div class="nexus-mall-map-title">MALL DIRECTORY <span>'+businesses.length+' BUSINESSES</span></div><div class="nexus-mall-map-grid">'+businessTiles+'</div></section>';
+    return '<section class="nexus-mall-heading"><div><span>SEKTOR · SHARED MARKETPLACE</span><h2>The Mall</h2><p>Open a storefront, browse local goods, or play at a casino.</p></div><div class="nexus-mall-open-actions">'+businessCustomizer+purchaseButtons+ownedBusinessShortcuts+'</div></section>'+betControls+secretRedeem+'<section class="nexus-mall-map" aria-label="Mall directory map"><div class="nexus-mall-map-title">MALL DIRECTORY <span data-mall-directory-count>'+businesses.length+' BUSINESSES</span></div><div class="nexus-shop-toolbar nexus-mall-toolbar"><div class="nexus-shop-controls"><input type="search" data-mall-search placeholder="Search businesses" aria-label="Search Mall businesses"><select data-mall-filter aria-label="Filter Mall businesses"><option value="all">All businesses</option><option value="stand">Stands</option><option value="shop">Shops</option><option value="casino">Casinos</option><option value="supermarket">Supermarkets</option></select><select data-mall-sort aria-label="Sort Mall businesses"><option value="newest">Newest</option><option value="name">Name A-Z</option><option value="products">Most stocked</option></select></div></div><div class="nexus-mall-map-grid">'+businessTiles+'</div><div class="nexus-empty nexus-shop-no-results" data-mall-no-results hidden>No businesses match your filters.</div></section>';
   }
 
   function renderMallBusiness(user,business) {
@@ -1136,7 +1163,7 @@
     const products=world.mallProducts.filter(product=>String(product.businessId)===String(business.id)&&Number(product.stock)>0);
     const selected=products.find(product=>String(product.id)===String(selectedMallProductId))||products[0]||null;
     const checkout=selected&&user
-      ?'<form class="nexus-mall-checkout-form" data-form="mall-checkout" data-business-id="'+escapeHtml(business.id)+'"><input type="hidden" name="productId" value="'+escapeHtml(selected.id)+'"><div><strong>'+escapeHtml(selected.name)+'</strong><small>'+currency(selected.price)+' each · '+Number(selected.stock)+' in stock</small></div><label>Quantity<input name="quantity" type="number" min="1" max="'+Number(selected.stock)+'" value="1" required></label><button type="submit" class="nexus-button" '+(Number(user.balance||0)<Number(selected.price||0)?'disabled':'')+'>Checkout</button></form>'
+      ?'<form class="nexus-mall-checkout-form" data-form="mall-checkout" data-business-id="'+escapeHtml(business.id)+'"><input type="hidden" name="productId" value="'+escapeHtml(selected.id)+'"><div><strong>'+escapeHtml(selected.name)+'</strong><small>'+currency(selected.price)+' each · '+Number(selected.stock)+' in stock</small></div><label>Quantity<div class="nexus-quantity-control"><button type="button" data-mall-quantity="-1" aria-label="Decrease quantity">−</button><input name="quantity" type="number" min="1" max="'+Number(selected.stock)+'" value="1" required><button type="button" data-mall-quantity="1" aria-label="Increase quantity">+</button><button type="button" data-mall-quantity="max">Max</button></div></label><div class="nexus-checkout-total"><span>Total</span><strong data-mall-checkout-total>'+currency(selected.price)+'</strong></div><button type="submit" class="nexus-button" '+(Number(user.balance||0)<Number(selected.price||0)?'disabled':'')+'>Checkout</button></form>'
       :'<div class="nexus-mall-checkout-empty">'+(user?'Select an item from a shelf.':'Sign in to shop here.')+'</div>';
     let roomContent='';
     if (business.type==='casino') {
@@ -1162,10 +1189,10 @@
     } else {
       const shelves=Array.from({length:shelfCount},(_,shelfIndex)=>{
         const shelfProducts=products.filter((product,index)=>index%shelfCount===shelfIndex);
-        const items=shelfProducts.map(product=>'<article class="nexus-shop-item"><div class="nexus-shop-item-media">'+mediaPreview(product.itemData?.media,product.name)+'</div><strong>'+escapeHtml(product.name)+'</strong><small>'+currency(product.price)+' · '+Number(product.stock)+' available</small><button class="nexus-button secondary" type="button" data-action="select-mall-product" data-id="'+escapeHtml(product.id)+'">Add to checkout</button></article>').join('')||'<span class="nexus-shop-shelf-empty">Shelf space available</span>';
+        const items=shelfProducts.map(product=>'<article class="nexus-shop-item" data-product-name="'+escapeHtml(product.name)+'" data-product-type="'+escapeHtml(product.type||'item')+'" data-product-price="'+Number(product.price||0)+'" data-product-stock="'+Number(product.stock||0)+'"><div class="nexus-shop-item-media">'+mediaPreview(product.itemData?.media,product.name)+'</div><strong>'+escapeHtml(product.name)+'</strong><small><b>'+escapeHtml(product.type||'item')+'</b> · '+currency(product.price)+' · '+Number(product.stock)+' available</small>'+ (Number(product.stock||0)<=3?' <em class="nexus-stock-badge">Low stock</em>':'')+'<button class="nexus-button secondary" type="button" data-action="select-mall-product" data-id="'+escapeHtml(product.id)+'">'+(String(selectedMallProductId)===String(product.id)?'Selected':'Add to checkout')+'</button></article>').join('')||'<span class="nexus-shop-shelf-empty">Shelf space available</span>';
         return '<section class="nexus-shop-shelf"><span class="nexus-shop-shelf-label">SHELF '+(shelfIndex+1)+'</span><div class="nexus-shop-shelf-items">'+items+'</div><div class="nexus-shop-shelf-rail" style="--mall-accent:'+accent+'"></div></section>';
       }).join('');
-      roomContent='<div class="nexus-shop-floor">'+(business.description?'<p class="nexus-shop-welcome">'+escapeHtml(business.description)+'</p>':'')+'<div class="nexus-shop-shelves">'+shelves+'</div></div><aside class="nexus-mall-checkout"><span>CHECKOUT</span><h3>Ready to buy?</h3>'+checkout+'</aside>';
+      roomContent='<div class="nexus-shop-floor">'+(business.description?'<p class="nexus-shop-welcome">'+escapeHtml(business.description)+'</p>':'')+'<div class="nexus-shop-toolbar nexus-product-toolbar"><div class="nexus-shop-controls"><input type="search" data-product-search placeholder="Search this storefront" aria-label="Search storefront products"><select data-product-sort aria-label="Sort storefront products"><option value="featured">Featured</option><option value="name">Name A-Z</option><option value="price-low">Price low to high</option><option value="price-high">Price high to low</option><option value="stock">Most in stock</option></select></div></div><div class="nexus-shop-shelves">'+shelves+'</div><div class="nexus-empty nexus-shop-no-results" data-product-no-results hidden>No products match your search.</div></div><aside class="nexus-mall-checkout"><span>CHECKOUT</span><h3>Ready to buy?</h3>'+checkout+'</aside>';
     }
     const inventoryItems=user?inventoryFor(user).filter(item=>Number(item.quantity||0)>0):[];
     const productForm=owned
@@ -1251,11 +1278,20 @@
         const price = Number(item.price || 0);
         const canAfford = user && Number(user.balance || 0) >= price;
         const buttonText = ownListing ? 'Your listing' : !user ? 'Sign in to buy' : !canAfford ? 'Not enough Sektorium' : 'Buy';
-        return '<div class="nexus-item"><div><strong>' + escapeHtml(item.name) + '</strong><small>' + escapeHtml(item.type || 'item') + ' · ' + currency(price) + ' · ' + escapeHtml(item.owner || 'Market') + '</small>' +
+        return '<div class="nexus-item" data-shop-name="' + escapeHtml(item.name) + '" data-shop-type="' + escapeHtml(item.type || 'item') + '" data-shop-owner="' + escapeHtml(item.owner || 'Market') + '" data-shop-price="' + price + '"><div><strong>' + escapeHtml(item.name) + '</strong><small>' + escapeHtml(item.type || 'item') + ' · ' + currency(price) + ' · ' + escapeHtml(item.owner || 'Market') + '</small>' +
           mediaPreview(item.itemData && item.itemData.media, item.name) + '</div><button class="nexus-button" data-action="buy" data-id="' + escapeHtml(item.id) + '" ' +
           (ownListing || !user || !canAfford ? 'disabled' : '') + '>' + buttonText + '</button></div>';
       }).join('')
       : '<div class="nexus-empty">No items are listed yet.</div>';
+    const featuredListings=world.listings.filter(item=>item.owner==='Market').slice(-4).reverse();
+    const featuredShop=featuredListings.length
+      ?'<section class="nexus-card nexus-featured-shop"><div class="nexus-featured-heading"><div><span>SEKTOR OFFICIAL</span><h2>Featured drops</h2></div><small>Limited Nexus catalog</small></div><div class="nexus-featured-grid">'+featuredListings.map(item=>{
+        const price=Number(item.price||0);
+        const ownListing=user&&item.owner===user.username;
+        const canAfford=user&&Number(user.balance||0)>=price;
+        return '<article class="nexus-featured-item" data-featured-name="'+escapeHtml(item.name)+'" data-featured-type="'+escapeHtml(item.type||'item')+'" data-featured-price="'+price+'">'+mediaPreview(item.itemData&&item.itemData.media,item.name)+'<span>'+escapeHtml(String(item.type||'item').toUpperCase())+'</span><strong>'+escapeHtml(item.name)+'</strong><small>'+escapeHtml(item.itemData?.description||'Official Sektor catalog item.')+'</small><div><b>'+currency(price)+'</b><button class="nexus-button" type="button" data-action="buy" data-id="'+escapeHtml(item.id)+'" '+(ownListing||!user||!canAfford?'disabled':'')+'>'+(!user?'Sign in':!canAfford?'Need Sektorium':'Buy now')+'</button></div></article>';
+      }).join('')+'</div></section>'
+      :'';
     const ownedStorefronts=world.mallBusinesses.filter(business=>business.type!=='casino'&&ownsMallBusiness(user,business))
       .map(business=>{
         const type=mallBusinessTypes[business.type]||mallBusinessTypes.shop;
@@ -1276,8 +1312,8 @@
       '<a class="nexus-tab" href="' + escapeHtml(dropzoneUrl()) + '"><span>⚔</span> Dropzone</a>' +
       '</nav>' + (mallTab ? renderMall(user) : shopTab
           ?
-            ownedStorefrontSection+'<section class="nexus-card nexus-spectator-panel" data-nexus-war-spectator><details class="nexus-spectator-details" data-war-spectator-details'+(spectatorExpanded?' open':'')+'><summary class="nexus-spectator-summary"><div><span>LIVE FRONTLINE</span><h2>Spectator view</h2></div></summary><div class="nexus-spectator-content"><label>Watch<select data-war-spectator-select aria-label="Choose a live player to watch"><option value="">Loading players…</option></select></label><p class="nexus-spectator-status" data-war-spectator-status role="status" aria-live="polite">Connecting to the frontline…</p><canvas class="nexus-war-canvas nexus-spectator-canvas" width="1200" height="640" aria-label="Read-only live view of the Dropzone battlefield"></canvas></div></details></section>' +
-            '<section class="nexus-card"><h2>Marketplace</h2><div class="nexus-list">' + marketplaceListings + '</div></section>' +
+                ownedStorefrontSection+featuredShop+'<section class="nexus-card nexus-spectator-panel" data-nexus-war-spectator><details class="nexus-spectator-details" data-war-spectator-details'+(spectatorExpanded?' open':'')+'><summary class="nexus-spectator-summary"><div><span>LIVE FRONTLINE</span><h2>Spectator view</h2></div></summary><div class="nexus-spectator-content"><label>Watch<select data-war-spectator-select aria-label="Choose a live player to watch"><option value="">Loading players…</option></select></label><p class="nexus-spectator-status" data-war-spectator-status role="status" aria-live="polite">Connecting to the frontline…</p><canvas class="nexus-war-canvas nexus-spectator-canvas" width="1200" height="640" aria-label="Read-only live view of the Dropzone battlefield"></canvas></div></details></section>' +
+                '<section class="nexus-card" data-marketplace-card><div class="nexus-shop-toolbar"><div><h2>Marketplace</h2><small data-marketplace-count>'+world.listings.length+' listings</small></div><div class="nexus-shop-controls"><input type="search" data-marketplace-search placeholder="Search listings" aria-label="Search marketplace listings"><select data-marketplace-category aria-label="Filter marketplace category"><option value="all">All categories</option><option value="art">Art</option><option value="collectible">Collectibles</option><option value="wearable">Wearables</option><option value="supply">Supplies</option><option value="sound">Audio</option><option value="profile">Profiles</option><option value="rare">Rare</option></select><select data-marketplace-sort aria-label="Sort marketplace listings"><option value="newest">Newest</option><option value="name">Name A-Z</option><option value="price-low">Price low to high</option><option value="price-high">Price high to low</option></select></div></div><div class="nexus-list">' + marketplaceListings + '</div><div class="nexus-empty nexus-shop-no-results" hidden>No listings match your search.</div></section>' +
             '<section class="nexus-card"><h2>Auction room</h2><div class="nexus-list">' + auctions + '</div></section>' +
             (user ? walletListing : '<section class="nexus-card nexus-shop-signin"><h2>Join the marketplace</h2><p class="nexus-wheel-help">Create an account or log in from Home to buy, bid, and list your items.</p><button class="nexus-button" type="button" data-nexus-tab="home">Go to account</button></section>')
         : walletAuth + wheel + '<section class="nexus-card"><h2>Live chat</h2><div class="nexus-chat">' + messages + '</div><form class="nexus-chat-form" data-form="chat"><textarea name="text" maxlength="' + (maxCodeLength + 7) + '" rows="2" placeholder="Message Nexus… Use /code: for a code or server invite" required></textarea><button class="nexus-button">Send</button></form><small class="nexus-chat-hint">Use <code>/code:YOURSERVERCODE</code> to share a server invite card, or <code>/code:</code> followed by source to post a copyable code block. Press Shift+Enter for a new line.</small></section>');
@@ -1293,6 +1329,23 @@
       };
       itemSelect.addEventListener('change',updateMaximum);
       updateMaximum();
+    });
+    content.querySelectorAll('.nexus-mall-checkout-form').forEach(form=>{
+      const quantity=form.querySelector('[name="quantity"]');
+      const total=form.querySelector('[data-mall-checkout-total]');
+      const checkoutButton=form.querySelector('button[type="submit"]');
+      if (!quantity||!total) return;
+      const updateTotal=()=>{
+        const stock=Number(quantity.max)||1;
+        const entered=Number(quantity.value)||1;
+        const next=Math.max(1,Math.min(stock,entered));
+        quantity.value=String(next);
+        const price=Number(world.mallProducts.find(product=>String(product.id)===String(form.querySelector('[name="productId"]')?.value))?.price||0);
+        total.textContent=currency(price*next);
+        if (checkoutButton) checkoutButton.disabled=next*price>Number(currentUser()?.balance||0);
+      };
+      quantity.addEventListener('input',updateTotal);
+      updateTotal();
     });
     updateAuctionCountdowns();
   }
@@ -1315,6 +1368,49 @@
   content.addEventListener('input',event=>{
     const form=event.target.closest('form[data-form="auth"]');
     if (form) captureAuthDraft(form);
+    if (event.target.matches('[data-marketplace-search]')) {
+      const card=event.target.closest('[data-marketplace-card]');
+      const query=event.target.value.trim().toLowerCase();
+      const category=card?.querySelector('[data-marketplace-category]')?.value||'all';
+      let visible=0;
+      card?.querySelectorAll('[data-shop-name]').forEach(item=>{
+        const matchesSearch=(item.dataset.shopName+' '+item.dataset.shopType+' '+item.dataset.shopOwner).toLowerCase().includes(query);
+        const matchesCategory=category==='all'||item.dataset.shopType.toLowerCase()===category;
+        const match=matchesSearch&&matchesCategory;
+        item.hidden=!match;
+        if(match) visible++;
+      });
+      const count=card?.querySelector('[data-marketplace-count]');
+      if(count) count.textContent=visible+' matching listing'+(visible===1?'':'s');
+      const empty=card?.querySelector('.nexus-shop-no-results');
+      if(empty) empty.hidden=visible>0;
+    }
+    if (event.target.matches('[data-mall-search]')) {
+      const map=event.target.closest('.nexus-mall-map');
+      const query=event.target.value.trim().toLowerCase();
+      let visible=0;
+      map?.querySelectorAll('[data-mall-name]').forEach(item=>{
+        const match=(item.dataset.mallName+' '+item.dataset.mallType+' '+item.dataset.mallOwner).toLowerCase().includes(query);
+        item.hidden=!match;
+        if(match) visible++;
+      });
+      const count=map?.querySelector('[data-mall-directory-count]');
+      if(count) count.textContent=visible+' BUSINESSES';
+      const empty=map?.querySelector('[data-mall-no-results]');
+      if(empty) empty.hidden=visible>0;
+    }
+    if (event.target.matches('[data-product-search]')) {
+      const floor=event.target.closest('.nexus-shop-floor');
+      const query=event.target.value.trim().toLowerCase();
+      let visible=0;
+      floor?.querySelectorAll('[data-product-name]').forEach(item=>{
+        const match=(item.dataset.productName+' '+item.dataset.productType).toLowerCase().includes(query);
+        item.hidden=!match;
+        if(match) visible++;
+      });
+      const empty=floor?.querySelector('[data-product-no-results]');
+      if(empty) empty.hidden=visible>0;
+    }
   });
 
   content.addEventListener('focusout', event => {
@@ -1327,6 +1423,80 @@
       renderPending=false;
       render();
     },0);
+  });
+
+  content.addEventListener('change',event=>{
+    if (event.target.matches('[data-marketplace-category]')) {
+      const card=event.target.closest('[data-marketplace-card]');
+      const search=card?.querySelector('[data-marketplace-search]');
+      const query=search?.value.trim().toLowerCase()||'';
+      const category=event.target.value;
+      let visible=0;
+      card?.querySelectorAll('[data-shop-name]').forEach(item=>{
+        const matchesSearch=(item.dataset.shopName+' '+item.dataset.shopType+' '+item.dataset.shopOwner).toLowerCase().includes(query);
+        const matchesCategory=category==='all'||item.dataset.shopType.toLowerCase()===category;
+        item.hidden=!(matchesSearch&&matchesCategory);
+        if(!item.hidden) visible++;
+      });
+      const count=card?.querySelector('[data-marketplace-count]');
+      if(count) count.textContent=visible+' matching listing'+(visible===1?'':'s');
+      const empty=card?.querySelector('.nexus-shop-no-results');
+      if(empty) empty.hidden=visible>0;
+    }
+    if (event.target.matches('[data-marketplace-sort]')) {
+      const card=event.target.closest('[data-marketplace-card]');
+      const list=card?.querySelector('.nexus-list');
+      const items=[...(list?.querySelectorAll('[data-shop-name]')||[])];
+      const sort=event.target.value;
+      items.sort((a,b)=>{
+        if(sort==='name') return a.dataset.shopName.localeCompare(b.dataset.shopName);
+        if(sort==='price-low') return Number(a.dataset.shopPrice)-Number(b.dataset.shopPrice);
+        if(sort==='price-high') return Number(b.dataset.shopPrice)-Number(a.dataset.shopPrice);
+        return 0;
+      });
+      items.forEach(item=>list.appendChild(item));
+    }
+    if (event.target.matches('[data-mall-filter],[data-mall-sort]')) {
+      const map=event.target.closest('.nexus-mall-map');
+      const search=map?.querySelector('[data-mall-search]');
+      const filter=map?.querySelector('[data-mall-filter]')?.value||'all';
+      const sort=map?.querySelector('[data-mall-sort]')?.value||'newest';
+      const grid=map?.querySelector('.nexus-mall-map-grid');
+      const items=[...(grid?.querySelectorAll('[data-mall-name]')||[])];
+      const query=search?.value.trim().toLowerCase()||'';
+      let visible=0;
+      items.forEach(item=>{
+        const matchesSearch=(item.dataset.mallName+' '+item.dataset.mallType+' '+item.dataset.mallOwner).toLowerCase().includes(query);
+        const matchesType=filter==='all'||item.dataset.mallType.toLowerCase()===filter;
+        item.hidden=!(matchesSearch&&matchesType);
+        if(!item.hidden) visible++;
+      });
+      items.sort((a,b)=>{
+        if(sort==='name') return a.dataset.mallName.localeCompare(b.dataset.mallName);
+        if(sort==='products') return Number(b.dataset.mallProducts)-Number(a.dataset.mallProducts);
+        return 0;
+      });
+      items.forEach(item=>grid.appendChild(item));
+      const count=map?.querySelector('[data-mall-directory-count]');
+      if(count) count.textContent=visible+' BUSINESSES';
+      const empty=map?.querySelector('[data-mall-no-results]');
+      if(empty) empty.hidden=visible>0;
+    }
+    if (event.target.matches('[data-product-sort]')) {
+      const floor=event.target.closest('.nexus-shop-floor');
+      const items=[...(floor?.querySelectorAll('[data-product-name]')||[])];
+      const shelves=[...(floor?.querySelectorAll('.nexus-shop-shelf-items')||[])];
+      const sort=event.target.value;
+      items.sort((a,b)=>{
+        if(sort==='name') return a.dataset.productName.localeCompare(b.dataset.productName);
+        if(sort==='price-low') return Number(a.dataset.productPrice)-Number(b.dataset.productPrice);
+        if(sort==='price-high') return Number(b.dataset.productPrice)-Number(a.dataset.productPrice);
+        if(sort==='stock') return Number(b.dataset.productStock)-Number(a.dataset.productStock);
+        return 0;
+      });
+      shelves.forEach(shelf=>shelf.querySelectorAll('[data-product-name]').forEach(item=>item.remove()));
+      if(shelves.length) items.forEach((item,index)=>shelves[index%shelves.length].appendChild(item));
+    }
   });
 
   content.addEventListener('toggle',event=>{
@@ -1685,6 +1855,19 @@
   });
 
   content.addEventListener('click', async event => {
+    const quantityButton=event.target.closest('[data-mall-quantity]');
+    if(quantityButton){
+      const form=quantityButton.closest('.nexus-mall-checkout-form');
+      const quantity=form?.querySelector('[name="quantity"]');
+      if(quantity){
+        const stock=Number(quantity.max)||1;
+        const command=quantityButton.dataset.mallQuantity;
+        const next=command==='max'?stock:Number(quantity.value||1)+Number(command);
+        quantity.value=String(Math.max(1,Math.min(stock,next)));
+        quantity.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+      return;
+    }
     const tab = event.target.closest('[data-nexus-tab]');
     if (tab && !inventoryPage) {
       activeTab = ['shop','mall'].includes(tab.dataset.nexusTab) ? tab.dataset.nexusTab : 'home';
@@ -2031,7 +2214,7 @@
           media:listing.itemData && listing.itemData.media || '',
           ...(listing.itemData&&listing.itemData.wrap?{wrap:listing.itemData.wrap}:{})
         });
-        world.listings = world.listings.filter(item => item.id !== listing.id);
+        if (listing.owner !== 'Market') world.listings = world.listings.filter(item => item.id !== listing.id);
         world.chat.push({user:'Market',text:user.username + ' bought ' + listing.name + '.'});
         await persist('Purchase complete.');
       } else if (action === 'bid') {

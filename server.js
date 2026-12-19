@@ -7,6 +7,9 @@ const { promisify } = require('util');
 const scryptAsync = promisify(scrypt);
 const gardenSavePath = path.join(__dirname, '.gardenfall-saves.json');
 const gardenAccountPath = path.join(__dirname, '.gardenfall-accounts.json');
+const paymentSessionsPath = path.join(__dirname, '.sektor-payment-sessions.json');
+const sektorOwnerPath = path.join(__dirname,'.sektor-global-owner.json');
+const sektorGiftCodesPath = path.join(__dirname,'.sektor-gift-codes.json');
 
 const root = __dirname;
 const port = process.env.PORT || 3001;
@@ -86,6 +89,7 @@ const gardenCycle={day:20*60*1000,night:5*60*1000};
 let nextPublicGarden=1;
 let gardenSaveBusy=false;
 let gardenSaveRequested=false;
+const globalOwnerChallenges=new Map();
 
 function gardenFarmOffset(farmIndex){
   const angle=Math.PI/2-farmIndex*Math.PI*2/gardenGrid.farmCount;
@@ -401,6 +405,41 @@ function readGardenApiBody(req){
     });
     req.on('error',reject);
   });
+}
+
+const sektorCreditPackages={
+  spark:{credits:1000,cents:99,name:'Sektor Spark Credit Pack'},
+  pulse:{credits:5500,cents:499,name:'Sektor Pulse Credit Vault'},
+  nova:{credits:12000,cents:999,name:'Sektor Nova Credit Drop'},
+  legend:{credits:30000,cents:1999,name:'Sektor Legend Credit Vault'}
+};
+async function readUsedPaymentSessions(){
+  try{
+    const value=JSON.parse(await fs.promises.readFile(paymentSessionsPath,'utf8'));
+    return Array.isArray(value)?new Set(value):new Set();
+  }catch(error){
+    if(error.code==='ENOENT')return new Set();
+    throw error;
+  }
+}
+async function writeUsedPaymentSessions(sessions){
+  await fs.promises.writeFile(paymentSessionsPath+'.tmp',JSON.stringify([...sessions]));
+  await fs.promises.rename(paymentSessionsPath+'.tmp',paymentSessionsPath);
+}
+async function readJsonFile(filePath,fallback){
+  try{return JSON.parse(await fs.promises.readFile(filePath,'utf8'));}
+  catch(error){if(error.code==='ENOENT')return fallback;throw error;}
+}
+async function writeJsonFile(filePath,value){
+  await fs.promises.writeFile(filePath+'.tmp',JSON.stringify(value));
+  await fs.promises.rename(filePath+'.tmp',filePath);
+}
+function newGiftCode(){
+  const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes=randomBytes(8);
+  let code='';
+  for(let index=0;index<8;index++)code+=alphabet[bytes[index]%alphabet.length];
+  return 'SKT-'+code.slice(0,4)+'-'+code.slice(4);
 }
 
 function gardenBearerToken(req){
@@ -1118,6 +1157,225 @@ const mimeTypes = {
 const server = http.createServer(async (req, res) => {
   const requestUrl=new URL(req.url||'/',`http://${req.headers.host||'localhost'}`);
   const reqPath=decodeURIComponent(requestUrl.pathname);
+  if(reqPath === '/api/security/global-owner/request'){
+    if(req.method!=='POST'){
+      res.writeHead(405,{Allow:'POST','Content-Type':'application/json'});
+      return res.end(JSON.stringify({error:'Method not allowed.'}));
+    }
+    try{
+      const body=await readGardenApiBody(req);
+      const userKey=String(body.userKey||'').trim();
+      if(!userKey) throw Object.assign(new Error('Sign in before requesting owner confirmation.'),{statusCode:401});
+      const webhook=process.env.DISCORD_OWNER_WEBHOOK;
+      const resendKey=process.env.RESEND_API_KEY;
+      const email=process.env.OWNER_NOTIFICATION_EMAIL;
+      if(!webhook&&!resendKey) throw Object.assign(new Error('Discord or email owner notifications are not configured.'),{statusCode:503});
+      const code=String(randomBytes(3).readUIntBE(0,3)%1000000).padStart(6,'0');
+      globalOwnerChallenges.set(userKey,{code,expiresAt:Date.now()+30000});
+      setTimeout(()=>{
+        const challenge=globalOwnerChallenges.get(userKey);
+        if(challenge&&challenge.expiresAt<=Date.now())globalOwnerChallenges.delete(userKey);
+      },31000);
+      const deliveries=[];
+      if(webhook){
+        const discordResponse=await fetch(webhook,{
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({content:'Sektor global-owner confirmation code: `'+code+'` — expires in 30 seconds.'})
+        });
+        if(!discordResponse.ok)throw Object.assign(new Error('Discord delivery failed.'),{statusCode:502});
+        deliveries.push('Discord');
+      }
+      if(resendKey&&email){
+        const emailResponse=await fetch('https://api.resend.com/emails',{
+          method:'POST',
+          headers:{Authorization:'Bearer '+resendKey,'Content-Type':'application/json'},
+          body:JSON.stringify({from:'Sektor Security <onboarding@resend.dev>',to:[email],subject:'Sektor global-owner confirmation',html:'<p>Your one-time Sektor owner code is <strong>'+code+'</strong>.</p><p>It expires in 30 seconds.</p>'})
+        });
+        if(!emailResponse.ok)throw Object.assign(new Error('Email delivery failed.'),{statusCode:502});
+        deliveries.push('email');
+      }
+      sendGardenApiJson(res,200,{expiresIn:30,deliveries});
+    }catch(error){
+      sendGardenApiJson(res,error.statusCode||500,{error:error.message||'Could not send owner code.'});
+    }
+    return;
+  }
+  if(reqPath === '/api/security/global-owner/verify'){
+    if(req.method!=='POST'){
+      res.writeHead(405,{Allow:'POST','Content-Type':'application/json'});
+      return res.end(JSON.stringify({error:'Method not allowed.'}));
+    }
+    try{
+      const body=await readGardenApiBody(req);
+      const userKey=String(body.userKey||'').trim();
+      const code=String(body.code||'').trim();
+      const challenge=globalOwnerChallenges.get(userKey);
+      if(!challenge)throw Object.assign(new Error('Request a new owner code.'),{statusCode:400});
+      if(Date.now()>challenge.expiresAt){globalOwnerChallenges.delete(userKey);throw Object.assign(new Error('The owner code expired.'),{statusCode:410});}
+      if(code!==challenge.code)throw Object.assign(new Error('That owner code is incorrect.'),{statusCode:401});
+      globalOwnerChallenges.delete(userKey);
+      sendGardenApiJson(res,200,{verified:true});
+    }catch(error){
+      sendGardenApiJson(res,error.statusCode||500,{error:error.message||'Could not verify owner code.'});
+    }
+    return;
+  }
+  if(reqPath === '/api/sektor-owner/claim'){
+    if(req.method!=='POST'){
+      res.writeHead(405,{Allow:'POST','Content-Type':'application/json'});
+      return res.end(JSON.stringify({error:'Method not allowed.'}));
+    }
+    try{
+      const body=await readGardenApiBody(req);
+      const userKey=String(body.userKey||'').trim();
+      if(!userKey)throw Object.assign(new Error('Sign in before claiming global owner.'),{statusCode:401});
+      const owner=await readJsonFile(sektorOwnerPath,{ownerKey:''});
+      if(owner.ownerKey&&owner.ownerKey!==userKey)throw Object.assign(new Error('A global owner is already claimed.'),{statusCode:409});
+      owner.ownerKey=userKey;
+      owner.claimedAt=Date.now();
+      await writeJsonFile(sektorOwnerPath,owner);
+      sendGardenApiJson(res,200,{claimed:true});
+    }catch(error){
+      sendGardenApiJson(res,error.statusCode||500,{error:error.message||'Could not claim global owner.'});
+    }
+    return;
+  }
+  if(reqPath === '/api/gift-codes/create'){
+    if(req.method!=='POST'){
+      res.writeHead(405,{Allow:'POST','Content-Type':'application/json'});
+      return res.end(JSON.stringify({error:'Method not allowed.'}));
+    }
+    try{
+      const body=await readGardenApiBody(req);
+      const owner=await readJsonFile(sektorOwnerPath,{ownerKey:''});
+      if(!owner.ownerKey||owner.ownerKey!==String(body.userKey||''))throw Object.assign(new Error('Only the global owner can create gift codes.'),{statusCode:403});
+      const amount=Math.floor(Number(body.amount||0));
+      if(!Number.isInteger(amount)||amount<1||amount>1000000)throw Object.assign(new Error('Choose an amount from 1 to 1,000,000 credits.'),{statusCode:400});
+      const store=await readJsonFile(sektorGiftCodesPath,{codes:[],balances:{}});
+      if(!Array.isArray(store.codes))store.codes=[];
+      if(!store.balances||typeof store.balances !== 'object')store.balances={};
+      const code=newGiftCode();
+      store.codes.push({code,amount,redeemed:false,createdBy:String(body.userKey),createdAt:Date.now()});
+      await writeJsonFile(sektorGiftCodesPath,store);
+      sendGardenApiJson(res,200,{code,amount,codes:store.codes.slice(-50)});
+    }catch(error){
+      sendGardenApiJson(res,error.statusCode||500,{error:error.message||'Could not create gift code.'});
+    }
+    return;
+  }
+  if(reqPath === '/api/gift-codes/list'){
+    if(req.method!=='GET'){
+      res.writeHead(405,{Allow:'GET','Content-Type':'application/json'});
+      return res.end(JSON.stringify({error:'Method not allowed.'}));
+    }
+    try{
+      const userKey=requestUrl.searchParams.get('userKey')||'';
+      const owner=await readJsonFile(sektorOwnerPath,{ownerKey:''});
+      if(owner.ownerKey!==userKey)throw Object.assign(new Error('Only the global owner can view gift codes.'),{statusCode:403});
+      const store=await readJsonFile(sektorGiftCodesPath,{codes:[],balances:{}});
+      sendGardenApiJson(res,200,{codes:Array.isArray(store.codes)?store.codes.slice(-50):[]});
+    }catch(error){
+      sendGardenApiJson(res,error.statusCode||500,{error:error.message||'Could not load gift codes.'});
+    }
+    return;
+  }
+  if(reqPath === '/api/gift-codes/redeem'){
+    if(req.method!=='POST'){
+      res.writeHead(405,{Allow:'POST','Content-Type':'application/json'});
+      return res.end(JSON.stringify({error:'Method not allowed.'}));
+    }
+    try{
+      const body=await readGardenApiBody(req);
+      const userKey=String(body.userKey||'').trim();
+      const code=String(body.code||'').trim().toUpperCase();
+      if(!userKey||!/^SKT-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code))throw Object.assign(new Error('Sign in and enter a valid gift code.'),{statusCode:400});
+      const store=await readJsonFile(sektorGiftCodesPath,{codes:[],balances:{}});
+      if(!Array.isArray(store.codes))store.codes=[];
+      if(!store.balances||typeof store.balances !== 'object')store.balances={};
+      const entry=store.codes.find(item=>item.code===code);
+      if(!entry||entry.redeemed)throw Object.assign(new Error('That gift code is invalid or already redeemed.'),{statusCode:404});
+      entry.redeemed=true;
+      entry.redeemedBy=userKey;
+      entry.redeemedAt=Date.now();
+      store.balances[userKey]=Math.max(0,Math.floor(Number(store.balances[userKey]||0)+Number(entry.amount||0)));
+      await writeJsonFile(sektorGiftCodesPath,store);
+      sendGardenApiJson(res,200,{amount:Number(entry.amount),balance:store.balances[userKey]});
+    }catch(error){
+      sendGardenApiJson(res,error.statusCode||500,{error:error.message||'Could not redeem gift code.'});
+    }
+    return;
+  }
+  if(reqPath === '/api/payments/create-checkout-session'){
+    if(req.method!=='POST'){
+      res.writeHead(405,{Allow:'POST','Content-Type':'application/json'});
+      return res.end(JSON.stringify({error:'Method not allowed.'}));
+    }
+    try{
+      const secret=process.env.STRIPE_SECRET_KEY;
+      if(!secret) throw Object.assign(new Error('Real-money checkout is not configured.'),{statusCode:503});
+      const body=await readGardenApiBody(req);
+      const pack=sektorCreditPackages[body.packageId];
+      if(!pack) throw Object.assign(new Error('Choose a valid credit package.'),{statusCode:400});
+      if(!/^https?:\/\//i.test(String(body.origin||''))) throw Object.assign(new Error('Invalid checkout origin.'),{statusCode:400});
+      if(!String(body.userKey||'').trim()) throw Object.assign(new Error('Sign in before purchasing credits.'),{statusCode:401});
+      const origin=new URL(body.origin).origin;
+      const form=new URLSearchParams({
+        mode:'payment',
+        success_url:origin+'/VUS-Servers.html?shop=paid&session_id={CHECKOUT_SESSION_ID}',
+        cancel_url:origin+'/VUS-Servers.html?shop=canceled',
+        'line_items[0][quantity]':'1',
+        'line_items[0][price_data][currency]':'usd',
+        'line_items[0][price_data][unit_amount]':String(pack.cents),
+        'line_items[0][price_data][product_data][name]':pack.name,
+        client_reference_id:String(body.userKey),
+        'metadata[userKey]':String(body.userKey),
+        'metadata[credits]':String(pack.credits),
+        'metadata[packageId]':String(body.packageId)
+      });
+      const response=await fetch('https://api.stripe.com/v1/checkout/sessions',{
+        method:'POST',
+        headers:{Authorization:'Bearer '+secret,'Content-Type':'application/x-www-form-urlencoded'},
+        body:form
+      });
+      const result=await response.json();
+      if(!response.ok) throw Object.assign(new Error(result.error?.message||'Payment checkout could not be created.'),{statusCode:502});
+      sendGardenApiJson(res,200,{url:result.url});
+    }catch(error){
+      sendGardenApiJson(res,error.statusCode||500,{error:error.message||'Could not create checkout.'});
+    }
+    return;
+  }
+  if(reqPath === '/api/payments/verify-session'){
+    if(req.method!=='GET'){
+      res.writeHead(405,{Allow:'GET','Content-Type':'application/json'});
+      return res.end(JSON.stringify({error:'Method not allowed.'}));
+    }
+    try{
+      const secret=process.env.STRIPE_SECRET_KEY;
+      if(!secret) throw Object.assign(new Error('Real-money checkout is not configured.'),{statusCode:503});
+      const sessionId=requestUrl.searchParams.get('session_id');
+      const userKey=requestUrl.searchParams.get('user_key');
+      if(!sessionId||!userKey) throw Object.assign(new Error('Missing payment verification data.'),{statusCode:400});
+      const response=await fetch('https://api.stripe.com/v1/checkout/sessions/'+encodeURIComponent(sessionId),{
+        headers:{Authorization:'Bearer '+secret}
+      });
+      const session=await response.json();
+      if(!response.ok) throw Object.assign(new Error(session.error?.message||'Payment session was not found.'),{statusCode:404});
+      if(session.payment_status!=='paid') throw Object.assign(new Error('Payment is not complete.'),{statusCode:402});
+      if(String(session.client_reference_id||session.metadata?.userKey||'')!==String(userKey)) throw Object.assign(new Error('This payment belongs to another account.'),{statusCode:403});
+      const credits=Number(session.metadata?.credits||0);
+      if(!Number.isInteger(credits)||credits<1) throw Object.assign(new Error('Payment package is invalid.'),{statusCode:400});
+      const used=await readUsedPaymentSessions();
+      if(used.has(sessionId)) return sendGardenApiJson(res,200,{alreadyApplied:true,credits:0});
+      used.add(sessionId);
+      await writeUsedPaymentSessions(used);
+      sendGardenApiJson(res,200,{alreadyApplied:false,credits});
+    }catch(error){
+      sendGardenApiJson(res,error.statusCode||500,{error:error.message||'Could not verify payment.'});
+    }
+    return;
+  }
   if(reqPath.startsWith('/api/garden/auth/')){
     const route=reqPath.slice('/api/garden/auth/'.length);
     try{await handleGardenAuthRequest(req,res,route);}

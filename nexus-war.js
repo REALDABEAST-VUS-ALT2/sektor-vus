@@ -5200,6 +5200,30 @@ window.updateVehicleShopPrice = window.updateVehicleShopPrice || function () {};
     panels.forEach(panel=>{panel.hidden=panel.dataset.shopPanel!==tab;});
   }
 
+  function updateVehicleShopPrice() {
+    if(!ui?.spawnVehicle||!ui?.shopVehiclePrice) return;
+    const type=ui.spawnVehicle.value;
+    const cost=Number(vehiclePrices[type]||0);
+    const resources=Number(warState?.economy?.[playerTeam]?.resources||0);
+    const descriptions={
+      scout_bike:'Fast recon · 1 pilot',
+      assault_rover:'Armored mobile gunner platform',
+      tank:'Heavy armor · siege cannon',
+      anti_air:'Aircraft hunter · anti-air cannon',
+      transport_helicopter:'Five-seat transport · aircraft',
+      apache:'Attack helicopter · heavy firepower',
+      jeep:'Five-seat utility vehicle · turret'
+    };
+    ui.shopVehiclePrice.textContent=(cost?'Team price: '+cost+' resources · ':'Free deployment · ')+resources+' resources available';
+    ui.shopVehiclePrice.dataset.description=descriptions[type]||vehicles[type]?.name||'Vehicle';
+    if(ui.shopVehicleDescription) ui.shopVehicleDescription.textContent=descriptions[type]||vehicles[type]?.name||'Vehicle';
+    const deployButton=ui.spawnMenu?.querySelector('[data-war-action="spawn-selected-vehicle"]');
+    if(deployButton) {
+      deployButton.disabled=resources<cost;
+      deployButton.textContent=resources<cost?'Need '+(cost-resources)+' more resources':'Deploy selected';
+    }
+  }
+
   function openVehicleSpawnMenu() {
     if (!ui?.spawnMenu) return;
     if (!ui.spawnMenu.hidden) { closeVehicleSpawnMenu();return; }
@@ -6208,12 +6232,13 @@ window.updateVehicleShopPrice = window.updateVehicleShopPrice || function () {};
     ui.spawnMenu=document.createElement('div');
     ui.spawnMenu.className='nexus-war-spawn-menu';
     ui.spawnMenu.hidden=true;
-    ui.spawnMenu.innerHTML='<section><header><div><span>FIELD SHOP</span><h3>Base deployment</h3></div><button class="nexus-button secondary" type="button" data-war-action="close-spawn-menu" aria-label="Close field shop">×</button></header><p data-war-spawn-hint></p><nav class="nexus-war-shop-tabs" aria-label="Field shop"><button type="button" data-war-action="shop-tab" data-shop-tab="vehicle" aria-pressed="true">Vehicle</button><button type="button" data-war-action="shop-tab" data-shop-tab="loadout" aria-pressed="false">Loadout</button><button type="button" data-war-action="shop-tab" data-shop-tab="streaks" aria-pressed="false">Scorestreaks</button></nav><div data-shop-panel="vehicle"><label>Vehicle<select data-war-spawn-vehicle><option value="scout_bike">Scout bike</option><option value="assault_rover">Assault rover</option><option value="tank">Battle tank</option><option value="anti_air">Anti-air</option><option value="transport_helicopter">Transport helicopter</option><option value="apache">Apache attack helicopter</option></select></label><p data-war-vehicle-price></p><div class="nexus-war-spawn-actions"><button class="nexus-button" type="button" data-war-action="spawn-selected-vehicle">Deploy selected</button></div></div><div data-shop-panel="loadout" hidden></div><div data-shop-panel="streaks" hidden><p>Purchased scorestreaks are separate from your weapon loadout.</p><div class="nexus-war-streak-shop"><button class="nexus-button secondary" type="button" data-war-action="bunker-buster-buy">Bunker buster · 2,600 Sektorium</button><button class="nexus-button secondary" type="button" data-war-action="rc-car-buy">RC kamikaze · 1,200 Sektorium</button><button class="nexus-button secondary" type="button" data-war-action="airstrike-buy">Precision airstrike · 1,800 Sektorium</button></div></div></section>';
+    ui.spawnMenu.innerHTML='<section><header><div><span>FIELD SHOP</span><h3>Base deployment</h3></div><button class="nexus-button secondary" type="button" data-war-action="close-spawn-menu" aria-label="Close field shop">×</button></header><p data-war-spawn-hint></p><nav class="nexus-war-shop-tabs" aria-label="Field shop"><button type="button" data-war-action="shop-tab" data-shop-tab="vehicle" aria-pressed="true">Vehicle</button><button type="button" data-war-action="shop-tab" data-shop-tab="loadout" aria-pressed="false">Loadout</button><button type="button" data-war-action="shop-tab" data-shop-tab="streaks" aria-pressed="false">Scorestreaks</button></nav><div data-shop-panel="vehicle"><label>Vehicle<select data-war-spawn-vehicle><option value="scout_bike">Scout bike · free</option><option value="assault_rover">Assault rover · 35 RES</option><option value="tank">Battle tank · 80 RES</option><option value="anti_air">Anti-air · 60 RES</option><option value="transport_helicopter">Transport helicopter · 55 RES</option><option value="apache">Apache attack helicopter · 120 RES</option></select></label><small data-war-vehicle-description></small><p data-war-vehicle-price></p><div class="nexus-war-spawn-actions"><button class="nexus-button" type="button" data-war-action="spawn-selected-vehicle">Deploy selected</button></div></div><div data-shop-panel="loadout" hidden></div><div data-shop-panel="streaks" hidden><p>Purchased scorestreaks are separate from your weapon loadout.</p><div class="nexus-war-streak-shop"><button class="nexus-button secondary" type="button" data-war-action="bunker-buster-buy">Bunker buster · 2,600 Sektorium</button><button class="nexus-button secondary" type="button" data-war-action="rc-car-buy">RC kamikaze · 1,200 Sektorium</button><button class="nexus-button secondary" type="button" data-war-action="airstrike-buy">Precision airstrike · 1,800 Sektorium</button></div></div></section>';
     ui.spawnVehicle=ui.spawnMenu.querySelector('[data-war-spawn-vehicle]');
-    ui.spawnVehicle.add(new Option('Five-seat gun jeep · turret','jeep'));
+    ui.spawnVehicle.add(new Option('Five-seat gun jeep · turret · 45 RES','jeep'));
     ui.spawnHint=ui.spawnMenu.querySelector('[data-war-spawn-hint]');
     ui.shopLoadoutPanel=ui.spawnMenu.querySelector('[data-shop-panel="loadout"]');
     ui.shopVehiclePrice=ui.spawnMenu.querySelector('[data-war-vehicle-price]');
+    ui.shopVehicleDescription=ui.spawnMenu.querySelector('[data-war-vehicle-description]');
     ui.shopVehiclePanel=ui.spawnMenu.querySelector('[data-shop-panel="vehicle"]');
     ui.shopLoadoutPanel.append(ui.form,ui.attachmentShop);
     ui.spawnVehicle.value=ui.vehicle.value;
