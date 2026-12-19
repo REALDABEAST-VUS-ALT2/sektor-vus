@@ -31,6 +31,7 @@
       <div class="rail-scroll">
         <div id="serverList" class="server-list"></div>
         <button id="friendsBtn" class="server-button friends-server-btn" type="button" title="Friends &amp; DMs" aria-label="Friends and private messages">◎</button>
+        <button id="exploreBtn" class="server-button explore-server-btn" type="button" title="Explore servers" aria-label="Explore servers"><span>⌖</span><small>Explore</small></button>
         <div id="friendsList" class="friends-list"></div>
         <a id="nexusPageLink" class="server-button blobtown-server-btn" href="./nexus.html" title="Open Nexus" aria-label="Open Nexus">🌐</a>
         <a id="dropzonePageLink" class="server-button dropzone-server-btn" href="./dropzone.html" title="Open nexus:dropzone" aria-label="Open nexus:dropzone">⬇</a>
@@ -88,7 +89,7 @@
       <div id="messages" class="messages"><div class="empty-state">Select a channel to start talking.</div></div>
       <button id="jumpToLatest" class="jump-to-latest" type="button" aria-live="polite" hidden>↓ New messages</button>
       <div id="messageDraftStatus" class="message-draft-status" role="status" aria-live="polite" hidden></div>
-      <form id="messageForm" class="message-form"><div id="mentionSuggestions" class="mention-suggestions" hidden></div><textarea id="messageInput" rows="1" maxlength="500" placeholder="Message #general" autocomplete="off"></textarea><input id="imageInput" type="file" accept="image/*" hidden><input id="audioInput" type="file" accept="audio/mpeg,audio/wav,audio/ogg,.mp3,.wav,.ogg" hidden><button id="imageButton" type="button" title="Attach image">＋</button><button id="audioButton" type="button" title="Attach MP3, WAV, or OGG">♪</button><button type="submit">Send</button></form>
+      <form id="messageForm" class="message-form"><div id="mentionSuggestions" class="mention-suggestions" hidden></div><div id="emojiPicker" class="emoji-picker" hidden></div><textarea id="messageInput" rows="1" maxlength="500" placeholder="Message #general" autocomplete="off"></textarea><input id="imageInput" type="file" accept="image/*" hidden><input id="audioInput" type="file" accept="audio/mpeg,audio/wav,audio/ogg,.mp3,.wav,.ogg" hidden><button id="emojiButton" type="button" title="Choose emoji" aria-label="Choose emoji">☺</button><button id="imageButton" type="button" title="Attach image">＋</button><button id="audioButton" type="button" title="Attach MP3, WAV, or OGG">♪</button><button type="submit">Send</button></form>
       <div id="ownerComposer" class="owner-composer" hidden><button id="announcementComposeOpen" type="button">＋ New announcement</button></div>
     </section>
     <aside class="members-sidebar"><header>MEMBERS <span id="memberCount">0</span></header><button id="addFriendBtn" class="add-friend-btn">＋ Add friend</button><div id="membersList"></div></aside>
